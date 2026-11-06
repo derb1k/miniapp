@@ -9,8 +9,8 @@ function iso(y: number, m: number, d: number) {
   return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
-export default function Calendar() {
-  const { meals, profile, kcalByDate, removeMeal } = useStore();
+export default function Diary() {
+  const { meals, profile, removeMeal } = useStore();
   const now = new Date();
   const [ym, setYm] = useState({ y: now.getFullYear(), m: now.getMonth() });
   const [selectedDate, setSelectedDate] = useState<string>(todayISO());
@@ -46,18 +46,6 @@ export default function Calendar() {
   const selMeals = meals.filter((mm) => mm.date === selectedDate).sort((a, b) => a.time.localeCompare(b.time));
   const selKcal = selMeals.reduce((s, mm) => s + mm.kcal, 0);
 
-  // график за последние 14 дней
-  const chart = useMemo(() => {
-    const arr: { date: string; kcal: number }[] = [];
-    for (let i = 13; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const key = iso(d.getFullYear(), d.getMonth(), d.getDate());
-      arr.push({ date: key, kcal: byDate[key] ?? 0 });
-    }
-    return arr;
-  }, [byDate]);
-  const maxChart = Math.max(norm, ...chart.map((c) => c.kcal), 1);
 
   return (
     <div className="page">
@@ -87,26 +75,6 @@ export default function Calendar() {
               </div>
             );
           })}
-        </div>
-      </div>
-
-      {/* График за 14 дней */}
-      <div className="card">
-        <div className="section-title">📈 Калории за 14 дней</div>
-        <div className="chart">
-          {chart.map((c) => (
-            <div key={c.date} className="bar-wrap" title={`${c.date}: ${c.kcal} ккал`}>
-              <div
-                className="bar"
-                style={{
-                  height: `${(c.kcal / maxChart) * 100}%`,
-                  background: dayColor(c.kcal) === 'transparent' ? 'var(--tg-card)' : dayColor(c.kcal),
-                }}
-              />
-              <small>{c.date.slice(-2)}</small>
-            </div>
-          ))}
-          <div className="norm-line" style={{ bottom: `${(norm / maxChart) * 100}%` }}>норма {norm}</div>
         </div>
       </div>
 

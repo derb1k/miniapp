@@ -14,7 +14,7 @@ export interface FoodItem {
 
 export interface MealEntry {
   id: string;
-  foodId: string;
+  foodId: string; // 'custom' для ручных блюд
   name: string;
   emoji: string;
   grams: number;
@@ -45,11 +45,15 @@ export interface UserProfile {
   goal: 'lose' | 'maintain' | 'gain';
 }
 
+export type PetSpecies = 'cat' | 'dog' | 'guinea' | 'dragon';
+
 export interface PetState {
-  species: 'dog' | 'cat' | 'hamster';
+  species: PetSpecies;
   name: string;
   xp: number;
   mood: number; // 0..100
+  petsCount?: number; // сколько раз погладили
+  achievements?: string[]; // id полученных достижений
 }
 
 /** Расчёт КБЖУ по граммам */

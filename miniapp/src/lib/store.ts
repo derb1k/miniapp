@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { MealEntry, UserProfile, PetState } from './types';
 import { todayISO } from './types';
+import { computeEarnedXp, ACHIEVEMENTS } from './petlogic';
 
 /**
  * Локальное хранилище (MVP). На Этапе 7 будет заменено на API-клиент
@@ -11,6 +12,7 @@ const KEYS = {
   meals: 'fp_meals',
   profile: 'fp_profile',
   pet: 'fp_pet',
+  petted: 'fp_petted',
 };
 
 function load<T>(key: string, fallback: T): T {
@@ -38,9 +40,11 @@ export const DEFAULT_PROFILE: UserProfile = {
 
 export const DEFAULT_PET: PetState = {
   species: 'cat',
-  name: 'Барсик',
+  name: 'Персик',
   xp: 0,
   mood: 70,
+  petsCount: 0,
+  achievements: [],
 };
 
 export function saveMeals(meals: MealEntry[]) {
@@ -66,16 +70,41 @@ export function useStore() {
     return () => window.removeEventListener('fp-store-changed', onChange);
   }, []);
 
+  /**
+   * XP начисляется за ведение дневника (по ТЗ), а не за калории.
+   * Детерминированный пересчёт: xp = Σ(earnPerDay(d)) по всем дням с записями.
+   * Защита от накрутки: повторные одинаковые действия XP не добавляют.
+   */
+  const syncXp = (all: MealEntry[]) => {
+    const p = load<PetState>(KEYS.pet, DEFAULT_PET);
+    const days = [...new Set(all.map((m) => m.date))];
+    const diaryXp = days.reduce((s, d) => s + computeEarnedXp(all, d), 0);
+    const pettingXp = p.petsCount ?? 0;
+    save(KEYS.pet, { ...p, xp: diaryXp + pettingXp });
+  };
+
   const addMeal = (entry: Omit<MealEntry, 'id'>) => {
     const next = [...load<MealEntry[]>(KEYS.meals, []), { ...entry, id: crypto.randomUUID() }];
     saveMeals(next);
-    // питомец получает опыт за каждую запись
-    const p = load<PetState>(KEYS.pet, DEFAULT_PET);
-    save(KEYS.pet, { ...p, xp: p.xp + 5 });
+    syncXp(next);
   };
 
   const removeMeal = (id: string) => {
-    saveMeals(load<MealEntry[]>(KEYS.meals, []).filter((m) => m.id !== id));
+    const next = load<MealEntry[]>(KEYS.meals, []).filter((m) => m.id !== id);
+    saveMeals(next);
+    syncXp(next);
+  };
+
+  /** Гладить питомца: +1 к petsCount и +1 XP (не более нескольких раз в день — защита от накрутки) */
+  const petThePet = () => {
+    const p = load<PetState>(KEYS.pet, DEFAULT_PET);
+    const today = todayISO();
+    const petted = load<{ date: string; count: number }>(KEYS.petted, { date: '', count: 0 });
+    if (petted.date === today && petted.count >= 5) return false; // лимит 5 поглаживаний в день
+    const next = petted.date === today ? { date: today, count: petted.count + 1 } : { date: today, count: 1 };
+    save(KEYS.petted, next);
+    save(KEYS.pet, { ...p, petsCount: (p.petsCount ?? 0) + 1, xp: p.xp + 1 });
+    return true;
   };
 
   const setProfile = (p: UserProfile) => save(KEYS.profile, p);
@@ -104,5 +133,29 @@ export function useStore() {
     return count;
   };
 
-  return { meals, addMeal, removeMeal, profile, setProfile, pet, setPet, kcalByDate, streak };
+  /** Проверка и выдача новых достижений (один раз за условие) */
+  const checkAchievements = (): string[] => {
+    const p = load<PetState>(KEYS.pet, DEFAULT_PET);
+    const owned = new Set(p.achievements ?? []);
+    const ctx = { meals: load<MealEntry[]>(KEYS.meals, []), pet: p, streakDays: 0, entriesToday: 0 };
+    // streak считаем так же, как в хуке
+    const dates = new Set(ctx.meals.map((m) => m.date));
+    let cnt = 0;
+    const d = new Date();
+    if (!dates.has(todayISO())) d.setDate(d.getDate() - 1);
+    for (;;) {
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (dates.has(iso)) { cnt++; d.setDate(d.getDate() - 1); } else break;
+    }
+    ctx.streakDays = cnt;
+    ctx.entriesToday = ctx.meals.filter((m) => m.date === todayISO()).length;
+    const fresh: string[] = [];
+    for (const a of ACHIEVEMENTS) {
+      if (!owned.has(a.id) && a.check(ctx)) { owned.add(a.id); fresh.push(a.id); }
+    }
+    if (fresh.length) save(KEYS.pet, { ...p, achievements: [...owned] });
+    return fresh;
+  };
+
+  return { meals, addMeal, removeMeal, profile, setProfile, pet, setPet, kcalByDate, streak, petThePet, checkAchievements };
 }
