@@ -3,6 +3,8 @@ import { dailyNorm } from '../lib/types';
 import type { PetState, UserProfile } from '../lib/types';
 import { PET_SPECIES } from '../lib/pet';
 import { userName } from '../lib/telegram';
+import { applyTheme, DEFAULT_THEME } from '../lib/theme';
+import type { ThemeMode, ThemeSettings } from '../lib/theme';
 
 const ACTIVITIES: { v: number; label: string }[] = [
   { v: 1.2, label: 'Минимальная (офис)' },

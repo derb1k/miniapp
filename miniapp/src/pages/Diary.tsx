@@ -9,7 +9,7 @@ function iso(y: number, m: number, d: number) {
   return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
-export default function Diary() {
+export default function Diary({ onAdd }: { onAdd: (date: string) => void }) {
   const { meals, profile, removeMeal } = useStore();
   const now = new Date();
   const [ym, setYm] = useState({ y: now.getFullYear(), m: now.getMonth() });
@@ -87,12 +87,14 @@ export default function Diary() {
             <div className="meal-emoji">{m.emoji}</div>
             <div className="meal-main">
               <div className="meal-name">{m.name}</div>
+
               <div className="meal-sub">{m.time} · {MEAL_TYPES[m.mealType].label} · {m.grams} г</div>
             </div>
             <div className="meal-kcal">{m.kcal}<small> ккал</small></div>
             <button className="meal-del" onClick={() => removeMeal(m.id)}>✕</button>
           </div>
         ))}
+        <button className="btn-secondary big" onClick={() => onAdd(selectedDate)}>＋ Добавить запись в этот день</button>
       </div>
     </div>
   );
