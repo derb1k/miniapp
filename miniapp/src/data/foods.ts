@@ -72,3 +72,28 @@ export function searchFoods(q: string): FoodItem[] {
   if (!s) return FOODS;
   return FOODS.filter((f) => f.name.toLowerCase().includes(s) || f.category.toLowerCase().includes(s));
 }
+
+export type FoodValues = { kcal: number; protein: number; fat: number; carbs: number };
+
+/** Обратный пересчёт: пользователь ввёл значения на порцию -> получаем на 100 г */
+export function portionToPer100(v: FoodValues, grams: number): FoodValues {
+  if (grams <= 0) return v;
+  const k = 100 / grams;
+  return {
+    kcal: Math.round(v.kcal * k),
+    protein: +(v.protein * k).toFixed(1),
+    fat: +(v.fat * k).toFixed(1),
+    carbs: +(v.carbs * k).toFixed(1),
+  };
+}
+
+/** Значения на всю порцию из значений на 100 г (для переключателя режима ввода) */
+export function per100ToPortion(v: FoodValues, grams: number): FoodValues {
+  const k = grams / 100;
+  return {
+    kcal: Math.round(v.kcal * k),
+    protein: +(v.protein * k).toFixed(1),
+    fat: +(v.fat * k).toFixed(1),
+    carbs: +(v.carbs * k).toFixed(1),
+  };
+}

@@ -21,8 +21,8 @@ export default function PetSprite({ species, size = 140, petted }: { species: Pe
   }, [species]);
 
   if (species !== 'cat') {
-    const emoji = species === 'dog' ? '🐶' : species === 'guinea' ? '🐹' : '🐉';
-    return <div className="pet-emoji" style={{ fontSize: size * 0.7 }}>{emoji}</div>;
+    const emoji = species === 'dog' ? '🐶' : '🐹';
+    return <div className={`pet-emoji${petted ? ' petted' : ''}`} style={{ fontSize: size * 0.62 }}>{emoji}</div>;
   }
 
   const col = frame % COLS;

@@ -43,9 +43,11 @@ export interface UserProfile {
   height: number; // см
   activity: number; // коэффициент 1.2..1.9
   goal: 'lose' | 'maintain' | 'gain';
+  /** Ручная цель в ккал; null — считать по формуле */
+  customGoal: number | null;
 }
 
-export type PetSpecies = 'cat' | 'dog' | 'guinea' | 'dragon';
+export type PetSpecies = 'cat' | 'dog' | 'guinea';
 
 export interface PetState {
   species: PetSpecies;
@@ -67,8 +69,10 @@ export function calcMacros(food: FoodItem, grams: number) {
   };
 }
 
-/** Суточная норма ккал: Миффлин-Сан Жеор × активность, корректировка по цели */
+/** Суточная норма ккал: Миффлин-Сан Жеор × активность, корректировка по цели.
+ *  Если задана ручная цель (customGoal) — используется она. */
 export function dailyNorm(p: UserProfile): number {
+  if (p.customGoal && p.customGoal >= 500 && p.customGoal <= 6000) return p.customGoal;
   const base =
     p.gender === 'm'
       ? 10 * p.weight + 6.25 * p.height - 5 * p.age + 5
@@ -77,6 +81,15 @@ export function dailyNorm(p: UserProfile): number {
   if (p.goal === 'lose') return Math.round(tdee * 0.85);
   if (p.goal === 'gain') return Math.round(tdee * 1.1);
   return Math.round(tdee);
+}
+
+/** Ориентировочное БЖУ нормы: белок 1.4 г/кг, жиры 30% энергии, остаток — углеводы */
+export function macroNorm(p: UserProfile): { protein: number; fat: number; carbs: number } {
+  const target = dailyNorm(p);
+  const protein = Math.round(p.weight * 1.4);
+  const fat = Math.round((target * 0.3) / 9);
+  const carbs = Math.max(0, Math.round((target - protein * 4 - fat * 9) / 4));
+  return { protein, fat, carbs };
 }
 
 export function todayISO(): string {

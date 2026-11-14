@@ -106,16 +106,15 @@ export interface SpeciesInfo {
 
 export const SPECIES: SpeciesInfo[] = [
   { id: 'cat', label: 'Котик Персик', emoji: '🐱', unlockedByDefault: true, unlockHint: '', sprite: true },
-  { id: 'dog', label: 'Собачка', emoji: '🐶', unlockedByDefault: true, unlockHint: '' },
+  { id: 'dog', label: 'Собачка', emoji: '🐶', unlockedByDefault: false, unlockHint: 'Откроется на уровне 2' },
   { id: 'guinea', label: 'Морская свинка', emoji: '🐹', unlockedByDefault: false, unlockHint: 'Откроется на уровне 3' },
-  { id: 'dragon', label: 'Дракончик', emoji: '🐉', unlockedByDefault: false, unlockHint: 'Откроется на уровне 5' },
 ];
 
 export function isSpeciesUnlocked(id: PetState['species'], level: number): boolean {
   const s = SPECIES.find((x) => x.id === id);
   if (!s) return false;
   if (s.unlockedByDefault) return true;
+  if (id === 'dog') return level >= 2;
   if (id === 'guinea') return level >= 3;
-  if (id === 'dragon') return level >= 5;
   return false;
 }

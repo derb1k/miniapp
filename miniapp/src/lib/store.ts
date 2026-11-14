@@ -36,7 +36,13 @@ export const DEFAULT_PROFILE: UserProfile = {
   height: 178,
   activity: 1.375,
   goal: 'maintain',
+  customGoal: null,
 };
+
+/** Миграция сохранённого профиля: добавляем customGoal */
+function migrateProfile(p: UserProfile & { customGoal?: number | null }): UserProfile {
+  return { ...DEFAULT_PROFILE, ...p, customGoal: p.customGoal ?? null };
+}
 
 export const DEFAULT_PET: PetState = {
   species: 'cat',
@@ -57,13 +63,13 @@ export function getMealsByDate(date: string, meals: MealEntry[]): MealEntry[] {
 
 export function useStore() {
   const [meals, setMeals] = useState<MealEntry[]>(() => load(KEYS.meals, [] as MealEntry[]));
-  const [profile, setProfileState] = useState<UserProfile>(() => load(KEYS.profile, DEFAULT_PROFILE));
+  const [profile, setProfileState] = useState<UserProfile>(() => migrateProfile(load(KEYS.profile, DEFAULT_PROFILE)));
   const [pet, setPetState] = useState<PetState>(() => load(KEYS.pet, DEFAULT_PET));
 
   useEffect(() => {
     const onChange = () => {
       setMeals(load(KEYS.meals, [] as MealEntry[]));
-      setProfileState(load(KEYS.profile, DEFAULT_PROFILE));
+      setProfileState(migrateProfile(load(KEYS.profile, DEFAULT_PROFILE)));
       setPetState(load(KEYS.pet, DEFAULT_PET));
     };
     window.addEventListener('fp-store-changed', onChange);
@@ -83,8 +89,9 @@ export function useStore() {
     save(KEYS.pet, { ...p, xp: diaryXp + pettingXp });
   };
 
-  const addMeal = (entry: Omit<MealEntry, 'id'>) => {
-    const next = [...load<MealEntry[]>(KEYS.meals, []), { ...entry, id: crypto.randomUUID() }];
+  /** Настройка дня: дата, тип приёма (или 'auto'), способ ввода КБЖУ */
+  const addMeal = (entry: Omit<MealEntry, 'id'>, date?: string) => {
+    const next = [...load<MealEntry[]>(KEYS.meals, []), { ...entry, id: crypto.randomUUID(), ...(date ? { date } : {}) }];
     saveMeals(next);
     syncXp(next);
   };
