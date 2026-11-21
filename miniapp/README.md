@@ -1,4 +1,4 @@
-# 🍎 FeedPet — Telegram Mini App: дневник питания + виртуальный питомец
+# 🍎 FoodiePet — Telegram Mini App: дневник питания + виртуальный питомец
 
 MVP-каркас мини-приложения (Этапы 1–6 плана из [/PLAN.md](../PLAN.md)).
 

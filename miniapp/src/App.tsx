@@ -27,7 +27,7 @@ interface AddTarget {
 }
 
 export default function App() {
-  const [theme] = useTheme(); // применяет сохранённую тему (светлая/тёмная/пользовательская)
+  useTheme(); // применяет сохранённую тему (светлая/тёмная/пользовательская); редактируется в Профиле
   const [tab, setTab] = useState<Tab>('home');
   const [achievementsOpen, setAchievementsOpen] = useState(false);
   const [ addTarget, setAddTarget ] = useState<AddTarget | null>(null);
@@ -61,7 +61,7 @@ export default function App() {
         {tab === 'diary' && <Diary onAdd={(date) => openAdd({ date, from: 'diary' })} />}
         {tab === 'pets' && <Pets />}
         {tab === 'stats' && <Stats onAchievements={() => setAchievementsOpen(true)} />}
-        {tab === 'profile' && <Profile theme={theme} />}
+        {tab === 'profile' && <Profile />}
       </div>
       <nav className="tabbar">
         {TABS.map((t) => (

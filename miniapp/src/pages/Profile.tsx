@@ -3,8 +3,7 @@ import { dailyNorm } from '../lib/types';
 import type { PetState, UserProfile } from '../lib/types';
 import { PET_SPECIES } from '../lib/pet';
 import { userName } from '../lib/telegram';
-import { applyTheme, DEFAULT_THEME } from '../lib/theme';
-import type { ThemeMode, ThemeSettings } from '../lib/theme';
+import { useTheme } from '../lib/theme';
 
 const ACTIVITIES: { v: number; label: string }[] = [
   { v: 1.2, label: 'Минимальная (офис)' },
@@ -16,6 +15,7 @@ const ACTIVITIES: { v: number; label: string }[] = [
 
 export default function Profile() {
   const { profile, setProfile, pet, setPet, streak } = useStore();
+  const [theme, setTheme] = useTheme();
   const norm = dailyNorm(profile);
 
   const upd = (patch: Partial<UserProfile>) => setProfile({ ...profile, ...patch });
@@ -71,6 +71,30 @@ export default function Profile() {
         <label className="field">Имя питомца
           <input value={pet.name} onChange={(e) => updPet({ name: e.target.value })} maxLength={20} />
         </label>
+      </div>
+
+      <div className="card">
+        <div className="section-title">🎨 Оформление</div>
+        <div className="chips">
+          {([['light', '☀️ Светлая'], ['dark', '🌙 Тёмная'], ['custom', '🎨 Своя']] as const).map(([v, l]) => (
+            <button key={v} className={theme.mode === v ? 'chip active' : 'chip'} onClick={() => setTheme({ mode: v })}>{l}</button>
+          ))}
+        </div>
+        {theme.mode === 'custom' && (
+          <div className="field-row">
+            <label className="field">Основной цвет
+              <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(theme.primary) ? theme.primary : '#6c8f70'}
+                onChange={(e) => setTheme({ primary: e.target.value })} />
+            </label>
+            <label className="field">Фон
+              <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(theme.background) ? theme.background : '#f7f5ef'}
+                onChange={(e) => setTheme({ background: e.target.value })} />
+            </label>
+          </div>
+        )}
+        {theme.mode !== 'custom' && (
+          <div className="small-text muted">В режиме «Своя палитра» можно выбрать основные цвета приложения.</div>
+        )}
       </div>
 
       <div className="card muted small-text">

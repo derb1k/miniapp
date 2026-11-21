@@ -1,4 +1,4 @@
-# 🍎 «FeedPet» — дневник питания + питомец в Telegram Mini App
+# 🍎 «FoodiePet» — дневник питания + питомец в Telegram Mini App
 
 ## План работы (этапы)
 
