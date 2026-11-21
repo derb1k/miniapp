@@ -100,9 +100,23 @@ export class MemoryDb implements Storage {
 
 /* ---------------- Postgres driver (prod) ---------------- */
 
+interface FoodRow {
+  id: string;
+  name: string;
+  emoji: string;
+  category: string;
+  kcal: number;
+  protein: number;
+  fat: number;
+  carbs: number;
+  defaultPortion: number;
+}
+
 export class PostgresDb implements Storage {
+  private foods: FoodRow[];
+
   constructor(private sql: import('postgres').Sql, foodsRows: unknown[]) {
-    this.foods = foodsRows;
+    this.foods = foodsRows as FoodRow[];
   }
 
   static readonly SCHEMA = `
@@ -158,9 +172,11 @@ export class PostgresDb implements Storage {
   }
 
   async putState(userId: string, state: SyncPayload): Promise<void> {
+    // JSONB-параметр передаём строкой с явным кастом ::jsonb — иначе postgres.js не выводит тип для whole-object параметра
+    const json = JSON.stringify(state);
     await this.sql`
-      INSERT INTO user_states (user_id, state, updated_at) VALUES (${userId}, ${state}, now())
-      ON CONFLICT (user_id) DO UPDATE SET state=${state}, updated_at=now()`;
+      INSERT INTO user_states (user_id, state, updated_at) VALUES (${userId}, ${json}::jsonb, now())
+      ON CONFLICT (user_id) DO UPDATE SET state=${json}::jsonb, updated_at=now()`;
   }
 
   async createSession(tokenHash: string, userId: string): Promise<void> {

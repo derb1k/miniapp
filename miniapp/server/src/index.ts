@@ -110,8 +110,9 @@ app.post<{ Body: { initData?: string } }>('/api/auth', async (req, reply) => {
 });
 
 async function authed(req: { headers: Record<string, string | string[] | undefined> }): Promise<string> {
-  const h = req.headers.authorization ?? '';
-  const token = h.startsWith('Bearer ') ? h.slice(7) : '';
+  const raw = req.headers.authorization;
+  const h = Array.isArray(raw) ? (raw[0] ?? '') : (raw ?? '');
+  const token = typeof h === 'string' && h.startsWith('Bearer ') ? h.slice(7) : '';
   if (!token) throw Object.assign(new Error('no token'), { statusCode: 401 });
   const userId = await storage.getSessionUserId(hashToken(token));
   if (!userId) throw Object.assign(new Error('bad token'), { statusCode: 401 });
