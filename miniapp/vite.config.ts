@@ -7,5 +7,9 @@ export default defineConfig({
   server: {
     port: 5173,
     host: true,
+    proxy: {
+      // dev: API-запросы идут на backend (server/, порт 8787)
+      '/api': 'http://localhost:8787',
+    },
   },
 });

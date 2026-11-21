@@ -2,6 +2,11 @@ import { useEffect, useState } from 'react';
 import type { MealEntry, UserProfile, PetState } from './types';
 import { todayISO } from './types';
 import { computeEarnedXp, ACHIEVEMENTS } from './petlogic';
+import { apiLogin, apiPull, schedulePush } from './api';
+import type { SyncPayload } from './sync-types';
+
+// однократная синхронизация при старте приложения (Этап 7)
+let bootSyncDone = false;
 
 /**
  * Локальное хранилище (MVP). На Этапе 7 будет заменено на API-клиент
@@ -13,7 +18,22 @@ const KEYS = {
   profile: 'fp_profile',
   pet: 'fp_pet',
   petted: 'fp_petted',
+  savedAt: 'fp_saved_at', // метка последнего изменения — для синхронизации (Этап 7)
 };
+
+/** Метка последнего локального изменения (обновляется при каждом save) */
+export function localSavedAt(): string {
+  return localStorage.getItem(KEYS.savedAt) ?? '1970-01-01T00:00:00.000Z';
+}
+
+/** Записать состояние из серверной копии в localStorage без «продвижения» savedAt */
+export function hydrateFromServer(payload: { meals: unknown; profile: unknown; pet: unknown }, bumpSavedAt = false) {
+  localStorage.setItem(KEYS.meals, JSON.stringify(payload.meals));
+  localStorage.setItem(KEYS.profile, JSON.stringify(payload.profile));
+  localStorage.setItem(KEYS.pet, JSON.stringify(payload.pet));
+  if (bumpSavedAt) localStorage.setItem(KEYS.savedAt, new Date().toISOString());
+  window.dispatchEvent(new Event('fp-store-changed'));
+}
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -26,6 +46,7 @@ function load<T>(key: string, fallback: T): T {
 
 function save<T>(key: string, value: T) {
   localStorage.setItem(key, JSON.stringify(value));
+  if (key !== KEYS.savedAt) localStorage.setItem(KEYS.savedAt, new Date().toISOString());
   window.dispatchEvent(new Event('fp-store-changed'));
 }
 
@@ -66,11 +87,47 @@ export function useStore() {
   const [profile, setProfileState] = useState<UserProfile>(() => migrateProfile(load(KEYS.profile, DEFAULT_PROFILE)));
   const [pet, setPetState] = useState<PetState>(() => load(KEYS.pet, DEFAULT_PET));
 
+  // ---- Синхронизация с backend (Этап 7): offline-first, один раз за загрузку ----
+  useEffect(() => {
+    if (bootSyncDone) return;
+    bootSyncDone = true;
+    let alive = true;
+    void (async () => {
+      await apiLogin(); // no-op, если сервер недоступен
+      const server = await apiPull();
+      if (!alive || !server) return;
+      const local: SyncPayload = {
+        meals: load(KEYS.meals, [] as MealEntry[]),
+        profile: migrateProfile(load(KEYS.profile, DEFAULT_PROFILE)),
+        pet: load(KEYS.pet, DEFAULT_PET),
+        savedAt: localSavedAt(),
+      };
+      // «последнее сохранение побеждает»; локальная версия старше — подтягиваем серверную
+      if (Date.parse(server.savedAt) > Date.parse(local.savedAt)) {
+        hydrateFromServer(server);
+      } else if (Date.parse(local.savedAt) > Date.parse(server.savedAt)) {
+        schedulePush(() => local);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   useEffect(() => {
     const onChange = () => {
-      setMeals(load(KEYS.meals, [] as MealEntry[]));
+      const m = load(KEYS.meals, [] as MealEntry[]);
+      setMeals(m);
       setProfileState(migrateProfile(load(KEYS.profile, DEFAULT_PROFILE)));
-      setPetState(load(KEYS.pet, DEFAULT_PET));
+      const p = load(KEYS.pet, DEFAULT_PET);
+      setPetState(p);
+      // любое локальное изменение — пушим на сервер (debounce 1.5с)
+      schedulePush(() => ({
+        meals: load(KEYS.meals, [] as MealEntry[]),
+        profile: migrateProfile(load(KEYS.profile, DEFAULT_PROFILE)),
+        pet: load(KEYS.pet, DEFAULT_PET),
+        savedAt: localSavedAt(),
+      }));
     };
     window.addEventListener('fp-store-changed', onChange);
     return () => window.removeEventListener('fp-store-changed', onChange);

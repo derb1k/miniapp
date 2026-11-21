@@ -3,3 +3,6 @@
 
   ➜  Local:   http://localhost:5173/
   ➜  Network: http://21.0.2.210:5173/
+3:28:42 AM [vite] changed tsconfig file detected: /workspace/miniapp/server/tsconfig.json - Clearing cache and forcing full-reload to ensure TypeScript is compiled with updated config values.
+3:30:51 AM [vite] vite.config.ts changed, restarting server...
+3:30:51 AM [vite] server restarted.
