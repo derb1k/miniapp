@@ -62,7 +62,7 @@ export default function Home({ onAdd }: { onAdd: () => void }) {
       {/* Питомец */}
       <div className="card pet-card" onClick={onPetTap} role="button" title="Погладить питомца">
         <div className="pet-visual">
-          <PetSprite species={pet.species} size={130} petted={petted} />
+          <PetSprite species={pet.species} size={130} petted={petted} mood={mood >= 70 ? 'happy' : mood >= 45 ? 'neutral' : 'sad'} />
         </div>
         <div className="pet-info">
           <div className="pet-name">{pet.name}</div>

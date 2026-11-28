@@ -26,6 +26,9 @@ export function localSavedAt(): string {
   return localStorage.getItem(KEYS.savedAt) ?? '1970-01-01T00:00:00.000Z';
 }
 
+/** Событие: питомца «покормили» (добавлена запись еды) — для анимаций Этапа 8 */
+export const FEED_EVENT = 'fp-feed';
+
 /** Записать состояние из серверной копии в localStorage без «продвижения» savedAt */
 export function hydrateFromServer(payload: { meals: unknown; profile: unknown; pet: unknown }, bumpSavedAt = false) {
   localStorage.setItem(KEYS.meals, JSON.stringify(payload.meals));
@@ -151,6 +154,7 @@ export function useStore() {
     const next = [...load<MealEntry[]>(KEYS.meals, []), { ...entry, id: crypto.randomUUID(), ...(date ? { date } : {}) }];
     saveMeals(next);
     syncXp(next);
+    window.dispatchEvent(new CustomEvent(FEED_EVENT, { detail: { kcal: entry.kcal } }));
   };
 
   const removeMeal = (id: string) => {
