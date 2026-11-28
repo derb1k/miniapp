@@ -64,7 +64,12 @@ function validateState(body: unknown): SyncPayload {
   }
 
   const p = b.profile as UserProfile;
-  if (!p || !['m', 'f'].includes(p.gender)) throw bad('profile.gender');
+  if (b.profile === null || b.profile === undefined) {
+    // профиль ещё не заполнен — разрешаем синхронизацию только приёмов пищи
+    if (b.pet !== null && b.pet !== undefined) throw bad('pet без profile не допускается');
+    return { meals: b.meals, profile: null as never, pet: null as never, savedAt: String(b.savedAt ?? new Date().toISOString()) };
+  }
+  if (!['m', 'f'].includes(p.gender)) throw bad('profile.gender');
   if (!(p.age >= 10 && p.age <= 100)) throw bad('profile.age 10..100');
   if (!(p.weight >= 25 && p.weight <= 350)) throw bad('profile.weight');
   if (!(p.height >= 100 && p.height <= 250)) throw bad('profile.height');
@@ -154,7 +159,18 @@ app.get<{ Querystring: { q?: string; limit?: string } }>('/api/foods/search', as
 // статика собранного фронта (прод: один сервис раздаёт и API, и Mini App)
 try {
   const fastifyStatic = (await import('@fastify/static')).default;
-  await app.register(fastifyStatic, { root: new URL('../../dist', import.meta.url).pathname, prefix: '/' });
+  // В dev (tsx из server/) статика лежит в miniapp/dist; в проде (node dist/index.js) — рядом с бандлом
+  const candidates = [new URL('../client-dist', import.meta.url), new URL('../../dist', import.meta.url)];
+  let staticRoot: string | null = null;
+  for (const c of candidates) {
+    try { readFileSync(new URL('index.html', c), 'utf8'); staticRoot = c.pathname; break; } catch { /* пробуем следующий */ }
+  }
+  if (staticRoot) {
+    await app.register(fastifyStatic, { root: staticRoot, prefix: '/' });
+    console.log('[static] раздаём фронтенд из', staticRoot);
+  } else {
+    console.log('[static] dist не найден — API-only режим');
+  }
 } catch {
   /* @fastify/static не установлен — API-only режим */
 }
