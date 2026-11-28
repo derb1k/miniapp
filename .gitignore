@@ -1,3 +1,17 @@
+# deps
+node_modules/
+
+# build output (пересобирается: npm run build / tsc)
+dist/
+*.tsbuildinfo
+
+# logs & local data
 *.log
 *.tmp
 miniapp/server/.data/
+.data/
+.env
+.env.local
+
+# OS/editor
+.DS_Store
