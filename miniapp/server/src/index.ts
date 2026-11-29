@@ -8,7 +8,12 @@ import { readFileSync } from 'node:fs';
 import { validateInitData, newSessionToken, hashToken } from './auth.js';
 import { MemoryDb, PostgresDb, type Storage } from './storage.js';
 import type { SyncPayload, MealEntry, UserProfile, PetState } from './shared/types.js';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 
+// Получаем абсолютный путь к текущей папке (в Docker это будет /app/miniapp/server/dist)
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
 const PORT = Number(process.env.PORT ?? 8787);
 const BOT_TOKEN = process.env.BOT_TOKEN ?? '';
 const DEV_MODE = process.env.DEV_MODE === '1'; // отключает проверку подписи initData
@@ -160,36 +165,27 @@ app.get<{ Querystring: { q?: string; limit?: string } }>('/api/foods/search', as
 try {
   const fastifyStatic = (await import('@fastify/static')).default;
   
-  const candidates = [
-    new URL('./client-dist', import.meta.url),
-    new URL('../../dist', import.meta.url)
-  ];
+  // В Dockerfile мы копируем фронтенд в папку client-dist внутри dist
+  const staticRoot = join(__dirname, 'client-dist');
   
-  let staticRoot: string | null = null;
-  for (const c of candidates) {
-    try {
-      readFileSync(new URL('index.html', c), 'utf8');
-      staticRoot = c.pathname;
-      console.log('[static] ✅ Фронтенд найден по пути:', staticRoot);
-      break;
-    } catch {
-      console.log('[static] ❌ Не найден по пути:', c.pathname);
-    }
-  }
-
-  if (staticRoot) {
+  console.log('[static] 🔍 Проверяем путь к фронтенду:', staticRoot);
+  
+  try {
+    // Проверяем, существует ли index.html по этому пути
+    readFileSync(join(staticRoot, 'index.html'), 'utf8');
+    console.log('[static] ✅ Фронтенд найден! Подключаем...');
+    
     await app.register(fastifyStatic, {
       root: staticRoot,
       prefix: '/',
     });
-    console.log('[static] 🚀 Фронтенд успешно подключен!');
     
     // Важно для SPA: при обновлении страницы на внутреннем роуте отдавать index.html
     app.setNotFoundHandler((request, reply) => {
       reply.type('text/html').sendFile('index.html');
     });
-  } else {
-    console.log('[static] ⚠️ Папка dist не найдена, сервер работает только как API');
+  } catch {
+    console.log('[static] ⚠️ Файл index.html не найден в', staticRoot, '. Работаем как API.');
   }
 } catch (err) {
   console.error('[static] ⛔ Ошибка при подключении @fastify/static:', err);
