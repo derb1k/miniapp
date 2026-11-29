@@ -159,20 +159,40 @@ app.get<{ Querystring: { q?: string; limit?: string } }>('/api/foods/search', as
 // статика собранного фронта (прод: один сервис раздаёт и API, и Mini App)
 try {
   const fastifyStatic = (await import('@fastify/static')).default;
-  // В dev (tsx из server/) статика лежит в miniapp/dist; в проде (node dist/index.js) — рядом с бандлом
-  const candidates = [new URL('../client-dist', import.meta.url), new URL('../../dist', import.meta.url)];
+  
+  const candidates = [
+    new URL('./client-dist', import.meta.url),
+    new URL('../../dist', import.meta.url)
+  ];
+  
   let staticRoot: string | null = null;
   for (const c of candidates) {
-    try { readFileSync(new URL('index.html', c), 'utf8'); staticRoot = c.pathname; break; } catch { /* пробуем следующий */ }
+    try {
+      readFileSync(new URL('index.html', c), 'utf8');
+      staticRoot = c.pathname;
+      console.log('[static] ✅ Фронтенд найден по пути:', staticRoot);
+      break;
+    } catch {
+      console.log('[static] ❌ Не найден по пути:', c.pathname);
+    }
   }
+
   if (staticRoot) {
-    await app.register(fastifyStatic, { root: staticRoot, prefix: '/' });
-    console.log('[static] раздаём фронтенд из', staticRoot);
+    await app.register(fastifyStatic, {
+      root: staticRoot,
+      prefix: '/',
+    });
+    console.log('[static] 🚀 Фронтенд успешно подключен!');
+    
+    // Важно для SPA: при обновлении страницы на внутреннем роуте отдавать index.html
+    app.setNotFoundHandler((request, reply) => {
+      reply.type('text/html').sendFile('index.html');
+    });
   } else {
-    console.log('[static] dist не найден — API-only режим');
+    console.log('[static] ⚠️ Папка dist не найдена, сервер работает только как API');
   }
-} catch {
-  /* @fastify/static не установлен — API-only режим */
+} catch (err) {
+  console.error('[static] ⛔ Ошибка при подключении @fastify/static:', err);
 }
 
 app.listen({ port: PORT, host: '0.0.0.0' }).then(() => {
