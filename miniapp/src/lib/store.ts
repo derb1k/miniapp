@@ -1,0 +1,229 @@
+import { useEffect, useState } from 'react';
+import type { MealEntry, UserProfile, PetState } from './types';
+import { todayISO } from './types';
+import { computeEarnedXp, ACHIEVEMENTS } from './petlogic';
+import { apiLogin, apiPull, schedulePush } from './api';
+import type { SyncPayload } from './sync-types';
+
+// однократная синхронизация при старте приложения (Этап 7)
+let bootSyncDone = false;
+
+/**
+ * Локальное хранилище (MVP). На Этапе 7 будет заменено на API-клиент
+ * с синхронизацией через backend (PostgreSQL), но интерфейс сохранится.
+ */
+
+const KEYS = {
+  meals: 'fp_meals',
+  profile: 'fp_profile',
+  pet: 'fp_pet',
+  petted: 'fp_petted',
+  savedAt: 'fp_saved_at', // метка последнего изменения — для синхронизации (Этап 7)
+};
+
+/** Метка последнего локального изменения (обновляется при каждом save) */
+export function localSavedAt(): string {
+  return localStorage.getItem(KEYS.savedAt) ?? '1970-01-01T00:00:00.000Z';
+}
+
+/** Событие: питомца «покормили» (добавлена запись еды) — для анимаций Этапа 8 */
+export const FEED_EVENT = 'fp-feed';
+
+/** Записать состояние из серверной копии в localStorage без «продвижения» savedAt */
+export function hydrateFromServer(payload: { meals: unknown; profile: unknown; pet: unknown }, bumpSavedAt = false) {
+  localStorage.setItem(KEYS.meals, JSON.stringify(payload.meals));
+  localStorage.setItem(KEYS.profile, JSON.stringify(payload.profile));
+  localStorage.setItem(KEYS.pet, JSON.stringify(payload.pet));
+  if (bumpSavedAt) localStorage.setItem(KEYS.savedAt, new Date().toISOString());
+  window.dispatchEvent(new Event('fp-store-changed'));
+}
+
+function load<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function save<T>(key: string, value: T) {
+  localStorage.setItem(key, JSON.stringify(value));
+  if (key !== KEYS.savedAt) localStorage.setItem(KEYS.savedAt, new Date().toISOString());
+  window.dispatchEvent(new Event('fp-store-changed'));
+}
+
+export const DEFAULT_PROFILE: UserProfile = {
+  gender: 'm',
+  age: 28,
+  weight: 75,
+  height: 178,
+  activity: 1.375,
+  goal: 'maintain',
+  customGoal: null,
+};
+
+/** Миграция сохранённого профиля: добавляем customGoal */
+function migrateProfile(p: UserProfile & { customGoal?: number | null }): UserProfile {
+  return { ...DEFAULT_PROFILE, ...p, customGoal: p.customGoal ?? null };
+}
+
+export const DEFAULT_PET: PetState = {
+  species: 'cat',
+  name: 'Персик',
+  xp: 0,
+  mood: 70,
+  petsCount: 0,
+  achievements: [],
+};
+
+export function saveMeals(meals: MealEntry[]) {
+  save(KEYS.meals, meals);
+}
+
+export function getMealsByDate(date: string, meals: MealEntry[]): MealEntry[] {
+  return meals.filter((m) => m.date === date);
+}
+
+export function useStore() {
+  const [meals, setMeals] = useState<MealEntry[]>(() => load(KEYS.meals, [] as MealEntry[]));
+  const [profile, setProfileState] = useState<UserProfile>(() => migrateProfile(load(KEYS.profile, DEFAULT_PROFILE)));
+  const [pet, setPetState] = useState<PetState>(() => load(KEYS.pet, DEFAULT_PET));
+
+  // ---- Синхронизация с backend (Этап 7): offline-first, один раз за загрузку ----
+  useEffect(() => {
+    if (bootSyncDone) return;
+    bootSyncDone = true;
+    let alive = true;
+    void (async () => {
+      await apiLogin(); // no-op, если сервер недоступен
+      const server = await apiPull();
+      if (!alive || !server) return;
+      const local: SyncPayload = {
+        meals: load(KEYS.meals, [] as MealEntry[]),
+        profile: migrateProfile(load(KEYS.profile, DEFAULT_PROFILE)),
+        pet: load(KEYS.pet, DEFAULT_PET),
+        savedAt: localSavedAt(),
+      };
+      // «последнее сохранение побеждает»; локальная версия старше — подтягиваем серверную
+      if (Date.parse(server.savedAt) > Date.parse(local.savedAt)) {
+        hydrateFromServer(server);
+      } else if (Date.parse(local.savedAt) > Date.parse(server.savedAt)) {
+        schedulePush(() => local);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onChange = () => {
+      const m = load(KEYS.meals, [] as MealEntry[]);
+      setMeals(m);
+      setProfileState(migrateProfile(load(KEYS.profile, DEFAULT_PROFILE)));
+      const p = load(KEYS.pet, DEFAULT_PET);
+      setPetState(p);
+      // любое локальное изменение — пушим на сервер (debounce 1.5с)
+      schedulePush(() => ({
+        meals: load(KEYS.meals, [] as MealEntry[]),
+        profile: migrateProfile(load(KEYS.profile, DEFAULT_PROFILE)),
+        pet: load(KEYS.pet, DEFAULT_PET),
+        savedAt: localSavedAt(),
+      }));
+    };
+    window.addEventListener('fp-store-changed', onChange);
+    return () => window.removeEventListener('fp-store-changed', onChange);
+  }, []);
+
+  /**
+   * XP начисляется за ведение дневника (по ТЗ), а не за калории.
+   * Детерминированный пересчёт: xp = Σ(earnPerDay(d)) по всем дням с записями.
+   * Защита от накрутки: повторные одинаковые действия XP не добавляют.
+   */
+  const syncXp = (all: MealEntry[]) => {
+    const p = load<PetState>(KEYS.pet, DEFAULT_PET);
+    const days = [...new Set(all.map((m) => m.date))];
+    const diaryXp = days.reduce((s, d) => s + computeEarnedXp(all, d), 0);
+    const pettingXp = p.petsCount ?? 0;
+    save(KEYS.pet, { ...p, xp: diaryXp + pettingXp });
+  };
+
+  /** Настройка дня: дата, тип приёма (или 'auto'), способ ввода КБЖУ */
+  const addMeal = (entry: Omit<MealEntry, 'id'>, date?: string) => {
+    const next = [...load<MealEntry[]>(KEYS.meals, []), { ...entry, id: crypto.randomUUID(), ...(date ? { date } : {}) }];
+    saveMeals(next);
+    syncXp(next);
+    window.dispatchEvent(new CustomEvent(FEED_EVENT, { detail: { kcal: entry.kcal } }));
+  };
+
+  const removeMeal = (id: string) => {
+    const next = load<MealEntry[]>(KEYS.meals, []).filter((m) => m.id !== id);
+    saveMeals(next);
+    syncXp(next);
+  };
+
+  /** Гладить питомца: +1 к petsCount и +1 XP (не более нескольких раз в день — защита от накрутки) */
+  const petThePet = () => {
+    const p = load<PetState>(KEYS.pet, DEFAULT_PET);
+    const today = todayISO();
+    const petted = load<{ date: string; count: number }>(KEYS.petted, { date: '', count: 0 });
+    if (petted.date === today && petted.count >= 5) return false; // лимит 5 поглаживаний в день
+    const next = petted.date === today ? { date: today, count: petted.count + 1 } : { date: today, count: 1 };
+    save(KEYS.petted, next);
+    save(KEYS.pet, { ...p, petsCount: (p.petsCount ?? 0) + 1, xp: p.xp + 1 });
+    return true;
+  };
+
+  const setProfile = (p: UserProfile) => save(KEYS.profile, p);
+  const setPet = (p: PetState) => save(KEYS.pet, p);
+
+  /** Калории за день */
+  const kcalByDate = (date: string) =>
+    getMealsByDate(date, meals).reduce((s, m) => s + m.kcal, 0);
+
+  /** Стрик: сколько дней подряд (включая сегодня или вчера) есть записи */
+  const streak = (): number => {
+    const dates = new Set(meals.map((m) => m.date));
+    let count = 0;
+    const d = new Date();
+    // если сегодня пусто — начинаем со вчерашнего дня
+    if (!dates.has(todayISO())) d.setDate(d.getDate() - 1);
+    for (;;) {
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+        d.getDate(),
+      ).padStart(2, '0')}`;
+      if (dates.has(iso)) {
+        count++;
+        d.setDate(d.getDate() - 1);
+      } else break;
+    }
+    return count;
+  };
+
+  /** Проверка и выдача новых достижений (один раз за условие) */
+  const checkAchievements = (): string[] => {
+    const p = load<PetState>(KEYS.pet, DEFAULT_PET);
+    const owned = new Set(p.achievements ?? []);
+    const ctx = { meals: load<MealEntry[]>(KEYS.meals, []), pet: p, streakDays: 0, entriesToday: 0 };
+    // streak считаем так же, как в хуке
+    const dates = new Set(ctx.meals.map((m) => m.date));
+    let cnt = 0;
+    const d = new Date();
+    if (!dates.has(todayISO())) d.setDate(d.getDate() - 1);
+    for (;;) {
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (dates.has(iso)) { cnt++; d.setDate(d.getDate() - 1); } else break;
+    }
+    ctx.streakDays = cnt;
+    ctx.entriesToday = ctx.meals.filter((m) => m.date === todayISO()).length;
+    const fresh: string[] = [];
+    for (const a of ACHIEVEMENTS) {
+      if (!owned.has(a.id) && a.check(ctx)) { owned.add(a.id); fresh.push(a.id); }
+    }
+    if (fresh.length) save(KEYS.pet, { ...p, achievements: [...owned] });
+    return fresh;
+  };
+
+  return { meals, addMeal, removeMeal, profile, setProfile, pet, setPet, kcalByDate, streak, petThePet, checkAchievements };
+}
