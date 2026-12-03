@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { searchFoods, portionToPer100, per100ToPortion } from '../data/foods';
 import type { FoodValues } from '../data/foods';
 import { calcMacros, MEAL_TYPES, todayISO } from '../lib/types';
@@ -28,7 +28,20 @@ export default function Add({ onClose, date, preselectedType }: Props) {
   const targetDate = date ?? todayISO();
   const [q, setQ] = useState('');
   const [selected, setSelected] = useState<FoodItem | null>(null);
-  const [grams, setGrams] = useState(100);
+  const [grams, setGramsRaw] = useState(100);
+  // Позволяет полностью стереть поле веса (пустая строка), а не залипать на 1/0
+  const gramsDraftRef = useRef(false);
+  const setGrams = (v: number) => { gramsDraftRef.current = false; setGramsRaw(v); };
+  const onGramsChange = (raw: string) => {
+    gramsDraftRef.current = true;
+    setGramsRaw(raw === '' ? 0 : Math.max(0, Math.min(2000, Number(raw) || 0)));
+  };
+  const onGramsBlur = () => {
+    if (gramsDraftRef.current) {
+      gramsDraftRef.current = false;
+      setGramsRaw((g) => (g < 1 ? 1 : g));
+    }
+  };
   const [mealType, setMealType] = useState<MealType>(preselectedType ?? guessMealType());
   // режим ввода КБЖУ: на 100 г или на всю порцию (по ТЗ)
   const [mode, setMode] = useState<NutritionMode>('100');
@@ -213,8 +226,9 @@ export default function Add({ onClose, date, preselectedType }: Props) {
             inputMode="numeric"
             min={1}
             max={2000}
-            value={grams}
-            onChange={(e) => setGrams(Math.max(1, Math.min(2000, Number(e.target.value) || 1)))}
+            value={grams === 0 && gramsDraftRef.current ? '' : grams}
+            onChange={(e) => onGramsChange(e.target.value)}
+            onBlur={onGramsBlur}
           />
         </label>
         <input

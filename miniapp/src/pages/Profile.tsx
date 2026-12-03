@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useStore } from '../lib/store';
 import { dailyNorm } from '../lib/types';
 import type { PetState, UserProfile } from '../lib/types';
@@ -21,6 +22,24 @@ export default function Profile() {
   const upd = (patch: Partial<UserProfile>) => setProfile({ ...profile, ...patch });
   const updPet = (patch: Partial<PetState>) => setPet({ ...pet, ...patch });
 
+  // Числовое поле, которое можно полностью стереть (пустая строка), а не «залипать» на 0.
+  // Пока пользователь не ввёл число — пишем 0 в профиль (норма пересчитается после ввода).
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const numField = (key: 'age' | 'weight' | 'height', val: number) => {
+    const draft = drafts[key];
+    return {
+      value: draft !== undefined ? draft : String(val || ''),
+      onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+        const raw = e.target.value;
+        if (raw === '' || !Number.isNaN(Number(raw))) {
+          setDrafts((d) => ({ ...d, [key]: raw }));
+          upd({ [key]: Number(raw) || 0 } as Partial<UserProfile>);
+        }
+      },
+      onBlur: () => setDrafts((d) => { const n = { ...d }; delete n[key]; return n; }),
+    };
+  };
+
   return (
     <div className="page">
       <div className="card">
@@ -32,18 +51,15 @@ export default function Profile() {
             </select>
           </label>
           <label className="field">Возраст
-            <input type="number" inputMode="numeric" value={profile.age}
-              onChange={(e) => upd({ age: Number(e.target.value) || 0 })} />
+            <input type="number" inputMode="numeric" placeholder="—" {...numField('age', profile.age)} />
           </label>
         </div>
         <div className="field-row">
           <label className="field">Вес, кг
-            <input type="number" inputMode="decimal" value={profile.weight}
-              onChange={(e) => upd({ weight: Number(e.target.value) || 0 })} />
+            <input type="number" inputMode="decimal" step="0.1" placeholder="—" {...numField('weight', profile.weight)} />
           </label>
           <label className="field">Рост, см
-            <input type="number" inputMode="numeric" value={profile.height}
-              onChange={(e) => upd({ height: Number(e.target.value) || 0 })} />
+            <input type="number" inputMode="numeric" placeholder="—" {...numField('height', profile.height)} />
           </label>
         </div>
         <label className="field">Активность
