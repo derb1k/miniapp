@@ -1,0 +1,2 @@
+[storage] MemoryDb (dev-режим, без PostgreSQL)
+FoodiePet API: http://0.0.0.0:8787 (DEV, memory)
