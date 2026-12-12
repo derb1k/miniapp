@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { searchFoods, portionToPer100, per100ToPortion } from '../data/foods';
 import type { FoodValues } from '../data/foods';
 import { calcMacros, MEAL_TYPES, todayISO } from '../lib/types';
 import type { FoodItem, MealType } from '../lib/types';
 import { useStore } from '../lib/store';
 import { haptic } from '../lib/telegram';
+import { searchOFFDebounced } from '../lib/api';
 
 function guessMealType(): MealType {
   const h = new Date().getHours();
@@ -28,7 +29,20 @@ export default function Add({ onClose, date, preselectedType }: Props) {
   const targetDate = date ?? todayISO();
   const [q, setQ] = useState('');
   const [selected, setSelected] = useState<FoodItem | null>(null);
-  const [grams, setGrams] = useState(100);
+  const [grams, setGramsRaw] = useState(100);
+  // Позволяет полностью стереть поле веса (пустая строка), а не залипать на 1/0
+  const gramsDraftRef = useRef(false);
+  const setGrams = (v: number) => { gramsDraftRef.current = false; setGramsRaw(v); };
+  const onGramsChange = (raw: string) => {
+    gramsDraftRef.current = true;
+    setGramsRaw(raw === '' ? 0 : Math.max(0, Math.min(2000, Number(raw) || 0)));
+  };
+  const onGramsBlur = () => {
+    if (gramsDraftRef.current) {
+      gramsDraftRef.current = false;
+      setGramsRaw((g) => (g < 1 ? 1 : g));
+    }
+  };
   const [mealType, setMealType] = useState<MealType>(preselectedType ?? guessMealType());
   // режим ввода КБЖУ: на 100 г или на всю порцию (по ТЗ)
   const [mode, setMode] = useState<NutritionMode>('100');
@@ -38,6 +52,28 @@ export default function Add({ onClose, date, preselectedType }: Props) {
   const [toast, setToast] = useState<string | null>(null);
 
   const results = useMemo(() => searchFoods(q).slice(0, 30), [q]);
+
+  // расширенная база: магазинные товары из Open Food Facts (через сервер-прокси)
+  const [offItems, setOffItems] = useState<FoodItem[]>([]);
+  const [offLoading, setOffLoading] = useState(false);
+  const offSeq = useRef(0);
+  const onQuery = (value: string) => {
+    setQ(value);
+    setOffItems([]);
+    if (value.trim().length < 2) {
+      setOffLoading(false);
+      return;
+    }
+    setOffLoading(true);
+    const seq = ++offSeq.current;
+    searchOFFDebounced(value, (items) => {
+      // игнорируем «устаревшие» ответы, если запрос уже сменился
+      if (seq === offSeq.current) {
+        setOffItems(items);
+        setOffLoading(false);
+      }
+    });
+  };
 
   // недавние блюда (топ-6 по частоте)
   const recent = useMemo(() => {
@@ -132,7 +168,7 @@ export default function Add({ onClose, date, preselectedType }: Props) {
       <div className="page">
         {toast && <div className="toast">{toast}</div>}
         <button className="back" onClick={onClose}>← Назад</button>
-        <input className="search" placeholder="🔍 Поиск блюда…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+        <input className="search" placeholder="🔍 Поиск блюда…" value={q} onChange={(e) => onQuery(e.target.value)} autoFocus />
 
         {recent.length > 0 && q === '' && (
           <div className="card">
@@ -159,8 +195,29 @@ export default function Add({ onClose, date, preselectedType }: Props) {
               <div className="meal-kcal">{f.kcal}<small> ккал/100г</small></div>
             </div>
           ))}
-          {results.length === 0 && <div className="empty">Ничего не найдено. Попробуй другое название.</div>}
+          {results.length === 0 && <div className="empty">В базовом каталоге пусто.</div>}
         </div>
+
+        {/* расширенная база: магазинные товары (Open Food Facts, миллионы позиций) */}
+        {q.trim().length >= 2 && (
+          <div className="card">
+            <div className="section-title">🛒 Магазинные товары · Open Food Facts</div>
+            {offLoading && <div className="empty">Ищем по большой базе…</div>}
+            {!offLoading && offItems.length === 0 && (
+              <div className="empty">Ничего не найдено — можно ввести блюдо вручную ниже.</div>
+            )}
+            {offItems.map((f) => (
+              <div key={f.id} className="meal-row clickable" onClick={() => pick(f)}>
+                <div className="meal-emoji">{f.emoji}</div>
+                <div className="meal-main">
+                  <div className="meal-name">{f.name}</div>
+                  <div className="meal-sub">{f.category}</div>
+                </div>
+                <div className="meal-kcal">{f.kcal}<small> ккал/100г</small></div>
+              </div>
+            ))}
+          </div>
+        )}
 
         <button className="btn-secondary big" onClick={() => { setManual(true); setMode('100'); }}>
           ✏️ Ввести блюдо вручную
@@ -213,8 +270,9 @@ export default function Add({ onClose, date, preselectedType }: Props) {
             inputMode="numeric"
             min={1}
             max={2000}
-            value={grams}
-            onChange={(e) => setGrams(Math.max(1, Math.min(2000, Number(e.target.value) || 1)))}
+            value={grams === 0 && gramsDraftRef.current ? '' : grams}
+            onChange={(e) => onGramsChange(e.target.value)}
+            onBlur={onGramsBlur}
           />
         </label>
         <input

@@ -7,6 +7,7 @@ import cors from '@fastify/cors';
 import { readFileSync } from 'node:fs';
 import { validateInitData, newSessionToken, hashToken } from './auth.js';
 import { MemoryDb, PostgresDb, type Storage } from './storage.js';
+import { registerOFF } from './openfoodfacts.js';
 import type { SyncPayload, MealEntry, UserProfile, PetState } from './shared/types.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -160,6 +161,9 @@ app.get<{ Querystring: { q?: string; limit?: string } }>('/api/foods/search', as
   const limit = Math.min(Number(req.query.limit ?? 30) || 30, 100);
   return { items: await storage.searchFoods(req.query.q ?? '', limit) };
 });
+
+// расширенный поиск по Open Food Facts (миллионы магазинных товаров со штрихкодами)
+registerOFF(app);
 
 // статика собранного фронта (прод: один сервис раздаёт и API, и Mini App)
 try {
