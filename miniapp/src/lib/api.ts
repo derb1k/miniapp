@@ -84,6 +84,40 @@ export function pickNewer(a: SyncPayload | null, b: SyncPayload | null): SyncPay
   return Date.parse(b.savedAt) > Date.parse(a.savedAt) ? b : a;
 }
 
+/* -------- расширенный поиск по Open Food Facts (через прокси сервера) -------- */
+import type { FoodItem } from './types';
+
+let offTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Поиск по глобальной базе магазинных товаров. Возвращает [] при недоступности
+ * сервера/лимите — вызывающий код тогда показывает только локальный каталог.
+ * Запросы дебаунсятся (350 мс) и отменяются через AbortController.
+ */
+export function searchOpenFoodFacts(
+  q: string,
+  signal?: AbortSignal,
+): Promise<FoodItem[]> {
+  return req('/api/foods/off?q=' + encodeURIComponent(q), { signal })
+    .then((r) => (r.ok ? r.json() : { items: [] }))
+    .then((d: { items?: FoodItem[] }) => d.items ?? [])
+    .catch(() => [] as FoodItem[]);
+}
+
+export function searchOFFDebounced(
+  q: string,
+  cb: (items: FoodItem[]) => void,
+): void {
+  if (offTimer) clearTimeout(offTimer);
+  if (q.trim().length < 2) {
+    cb([]);
+    return;
+  }
+  offTimer = setTimeout(() => {
+    void searchOpenFoodFacts(q).then(cb);
+  }, 350);
+}
+
 export function getServerState(): SyncPayload | null {
   return lastKnown;
 }
