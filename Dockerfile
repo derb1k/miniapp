@@ -13,7 +13,7 @@ RUN cd miniapp && npm run build
 
 # --- сервер (miniapp/server/) ---
 COPY miniapp/server/package.json miniapp/server/package-lock.json* ./miniapp/server/
-RUN cd miniapp/server && npm ci --omit=dev --no-audit --no-fund
+RUN cd miniapp/server && npm ci --no-audit --no-fund
 COPY miniapp/server/ ./miniapp/server/
 RUN cd miniapp/server && npx tsc -p tsconfig.json \
     && mkdir -p dist/data && cp src/data/foods.json dist/data/ \

@@ -9,7 +9,12 @@ import { validateInitData, newSessionToken, hashToken } from './auth.js';
 import { MemoryDb, PostgresDb, type Storage } from './storage.js';
 import { registerOFF } from './openfoodfacts.js';
 import type { SyncPayload, MealEntry, UserProfile, PetState } from './shared/types.js';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 
+// Получаем абсолютный путь к текущей папке (в Docker это будет /app/miniapp/server/dist)
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
 const PORT = Number(process.env.PORT ?? 8787);
 const BOT_TOKEN = process.env.BOT_TOKEN ?? '';
 const DEV_MODE = process.env.DEV_MODE === '1'; // отключает проверку подписи initData
@@ -163,20 +168,31 @@ registerOFF(app);
 // статика собранного фронта (прод: один сервис раздаёт и API, и Mini App)
 try {
   const fastifyStatic = (await import('@fastify/static')).default;
-  // В dev (tsx из server/) статика лежит в miniapp/dist; в проде (node dist/index.js) — рядом с бандлом
-  const candidates = [new URL('../client-dist', import.meta.url), new URL('../../dist', import.meta.url)];
-  let staticRoot: string | null = null;
-  for (const c of candidates) {
-    try { readFileSync(new URL('index.html', c), 'utf8'); staticRoot = c.pathname; break; } catch { /* пробуем следующий */ }
+  
+  // В Dockerfile мы копируем фронтенд в папку client-dist внутри dist
+  const staticRoot = join(__dirname, 'client-dist');
+  
+  console.log('[static] 🔍 Проверяем путь к фронтенду:', staticRoot);
+  
+  try {
+    // Проверяем, существует ли index.html по этому пути
+    readFileSync(join(staticRoot, 'index.html'), 'utf8');
+    console.log('[static] ✅ Фронтенд найден! Подключаем...');
+    
+    await app.register(fastifyStatic, {
+      root: staticRoot,
+      prefix: '/',
+    });
+    
+    // Важно для SPA: при обновлении страницы на внутреннем роуте отдавать index.html
+    app.setNotFoundHandler((request, reply) => {
+      reply.type('text/html').sendFile('index.html');
+    });
+  } catch {
+    console.log('[static] ⚠️ Файл index.html не найден в', staticRoot, '. Работаем как API.');
   }
-  if (staticRoot) {
-    await app.register(fastifyStatic, { root: staticRoot, prefix: '/' });
-    console.log('[static] раздаём фронтенд из', staticRoot);
-  } else {
-    console.log('[static] dist не найден — API-only режим');
-  }
-} catch {
-  /* @fastify/static не установлен — API-only режим */
+} catch (err) {
+  console.error('[static] ⛔ Ошибка при подключении @fastify/static:', err);
 }
 
 app.listen({ port: PORT, host: '0.0.0.0' }).then(() => {
