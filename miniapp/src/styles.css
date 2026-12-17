@@ -123,6 +123,7 @@ html[data-theme="dark"] .pet-card { background: linear-gradient(135deg, #354638,
   border-radius: 20px; padding: 7px 12px; font-size: 13px; cursor: pointer;
 }
 .chip.active { background: var(--brand-primary); color: #fff; border-color: var(--brand-primary); }
+.chip.disabled, .chip:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* ---- Meal rows ---- */
 .meal-row {

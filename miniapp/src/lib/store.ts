@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { MealEntry, UserProfile, PetState } from './types';
 import { todayISO } from './types';
 import { computeEarnedXp, ACHIEVEMENTS } from './petlogic';
-import { apiLogin, apiPull, schedulePush } from './api';
+import { apiLogin, apiPull, schedulePush, hasToken } from './api';
 import type { SyncPayload } from './sync-types';
 
 // однократная синхронизация при старте приложения (Этап 7)
@@ -30,10 +30,37 @@ export function localSavedAt(): string {
 export const FEED_EVENT = 'fp-feed';
 
 /** Записать состояние из серверной копии в localStorage без «продвижения» savedAt */
+/** Валидация данных из внешнего источника (сервер): никогда не допускаем null/мусор в хранилище */
+function sanitizeMeals(v: unknown): MealEntry[] {
+  return Array.isArray(v) ? (v as MealEntry[]).filter((m) => m && typeof m.id === 'string' && typeof m.date === 'string') : [];
+}
+function sanitizeProfile(v: unknown): UserProfile {
+  if (!v || typeof v !== 'object') return migrateProfile(load(KEYS.profile, DEFAULT_PROFILE));
+  try {
+    return migrateProfile(v as UserProfile);
+  } catch {
+    return migrateProfile(load(KEYS.profile, DEFAULT_PROFILE));
+  }
+}
+function sanitizePet(v: unknown): PetState {
+  const cur = load<PetState>(KEYS.pet, DEFAULT_PET);
+  if (!v || typeof v !== 'object') return cur;
+  const p = v as Partial<PetState>;
+  const speciesOk = p.species === 'cat' || p.species === 'dog' || p.species === 'guinea';
+  return {
+    species: speciesOk ? p.species! : cur.species,
+    name: typeof p.name === 'string' ? p.name : cur.name,
+    xp: typeof p.xp === 'number' && p.xp >= 0 ? Math.floor(p.xp) : cur.xp,
+    mood: typeof p.mood === 'number' && p.mood >= 0 && p.mood <= 100 ? p.mood : cur.mood,
+    petsCount: typeof p.petsCount === 'number' && p.petsCount >= 0 ? Math.floor(p.petsCount) : cur.petsCount,
+    achievements: Array.isArray(p.achievements) ? p.achievements : cur.achievements,
+  };
+}
+
 export function hydrateFromServer(payload: { meals: unknown; profile: unknown; pet: unknown }, bumpSavedAt = false) {
-  localStorage.setItem(KEYS.meals, JSON.stringify(payload.meals));
-  localStorage.setItem(KEYS.profile, JSON.stringify(payload.profile));
-  localStorage.setItem(KEYS.pet, JSON.stringify(payload.pet));
+  localStorage.setItem(KEYS.meals, JSON.stringify(sanitizeMeals(payload.meals)));
+  localStorage.setItem(KEYS.profile, JSON.stringify(sanitizeProfile(payload.profile)));
+  localStorage.setItem(KEYS.pet, JSON.stringify(sanitizePet(payload.pet)));
   if (bumpSavedAt) localStorage.setItem(KEYS.savedAt, new Date().toISOString());
   window.dispatchEvent(new Event('fp-store-changed'));
 }
@@ -98,17 +125,25 @@ export function useStore() {
     void (async () => {
       await apiLogin(); // no-op, если сервер недоступен
       const server = await apiPull();
-      if (!alive || !server) return;
+      if (!alive) return;
       const local: SyncPayload = {
         meals: load(KEYS.meals, [] as MealEntry[]),
         profile: migrateProfile(load(KEYS.profile, DEFAULT_PROFILE)),
         pet: load(KEYS.pet, DEFAULT_PET),
         savedAt: localSavedAt(),
       };
+      if (!server) {
+        // Сервер авторизован, но состояние пустое (первый вход): отдаём локальные данные,
+        // иначе история навсегда останется только на устройстве.
+        if (hasToken() && (local.meals.length > 0 || localStorage.getItem(KEYS.profile) !== null)) {
+          schedulePush(() => local);
+        }
+        return;
+      }
       // «последнее сохранение побеждает»; локальная версия старше — подтягиваем серверную
       if (Date.parse(server.savedAt) > Date.parse(local.savedAt)) {
         hydrateFromServer(server);
-      } else if (Date.parse(local.savedAt) > Date.parse(server.savedAt)) {
+      } else {
         schedulePush(() => local);
       }
     })();

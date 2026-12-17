@@ -1,4 +1,5 @@
 import type { MealEntry, PetState } from './types';
+import { todayISO as localToday } from './types';
 
 /**
  * Игровая логика питомца (по ТЗ): опыт начисляется за ведение дневника,
@@ -37,7 +38,7 @@ export function distinctDays(meals: MealEntry[]): number {
 }
 
 export function todayMealTypes(meals: MealEntry[], date?: string): string[] {
-  const d = date ?? new Date().toISOString().slice(0, 10);
+  const d = date ?? localToday();
   return [...new Set(meals.filter((m) => m.date === d).map((m) => m.mealType))];
 }
 

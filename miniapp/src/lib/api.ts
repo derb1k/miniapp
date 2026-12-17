@@ -88,38 +88,65 @@ export function pickNewer(a: SyncPayload | null, b: SyncPayload | null): SyncPay
 import type { FoodItem } from './types';
 
 let offTimer: ReturnType<typeof setTimeout> | null = null;
+let offAbort: AbortController | null = null;
+
+export interface OffSearchResult {
+  items: FoodItem[];
+  /** true — сервис/сервер недоступен или превышен лимит (не путать с «не найдено») */
+  failed: boolean;
+}
 
 /**
- * Поиск по глобальной базе магазинных товаров. Возвращает [] при недоступности
- * сервера/лимите — вызывающий код тогда показывает только локальный каталог.
- * Запросы дебаунсятся (350 мс) и отменяются через AbortController.
+ * Поиск по глобальной базе магазинных товаров. При недоступности сервера/OFF
+ * возвращает failed:true, чтобы UI мог показать «поиск временно недоступен».
  */
-export function searchOpenFoodFacts(
+export async function searchOpenFoodFacts(
   q: string,
   signal?: AbortSignal,
-): Promise<FoodItem[]> {
-  return req('/api/foods/off?q=' + encodeURIComponent(q), { signal })
-    .then((r) => (r.ok ? r.json() : { items: [] }))
-    .then((d: { items?: FoodItem[] }) => d.items ?? [])
-    .catch(() => [] as FoodItem[]);
+): Promise<OffSearchResult> {
+  try {
+    const r = await req('/api/foods/off?q=' + encodeURIComponent(q), { signal });
+    if (!r.ok) return { items: [], failed: true };
+    const d = (await r.json()) as { items?: FoodItem[]; error?: string };
+    if (d.error) return { items: d.items ?? [], failed: true };
+    return { items: d.items ?? [], failed: false };
+  } catch (e) {
+    if (signal?.aborted || (e instanceof DOMException && e.name === 'AbortError')) {
+      return { items: [], failed: false }; // отменённый запрос — не ошибка
+    }
+    return { items: [], failed: true };
+  }
 }
 
 export function searchOFFDebounced(
   q: string,
-  cb: (items: FoodItem[]) => void,
+  cb: (items: FoodItem[], failed: boolean) => void,
 ): void {
   if (offTimer) clearTimeout(offTimer);
+  if (offAbort) {
+    offAbort.abort(); // отменяем предыдущий незавершённый запрос
+    offAbort = null;
+  }
   if (q.trim().length < 2) {
-    cb([]);
+    cb([], false);
     return;
   }
   offTimer = setTimeout(() => {
-    void searchOpenFoodFacts(q).then(cb);
+    const ctrl = new AbortController();
+    offAbort = ctrl;
+    void searchOpenFoodFacts(q, ctrl.signal)
+      .then((r) => cb(r.items, r.failed))
+      .catch(() => cb([], true));
   }, 350);
 }
 
 export function getServerState(): SyncPayload | null {
   return lastKnown;
+}
+
+/** Есть ли активный токен авторизации (значит, сервер доступен и пользователь известен) */
+export function hasToken(): boolean {
+  return token !== null;
 }
 
 /* -------- debounce-push: пушим не чаще, чем раз в 2 секунды после изменений -------- */

@@ -56,20 +56,31 @@ export default function Add({ onClose, date, preselectedType }: Props) {
   // расширенная база: магазинные товары из Open Food Facts (через сервер-прокси)
   const [offItems, setOffItems] = useState<FoodItem[]>([]);
   const [offLoading, setOffLoading] = useState(false);
+  const [offFailed, setOffFailed] = useState(false);
   const offSeq = useRef(0);
+
+  // единый смешанный список: локальный каталог + магазинные товары (без дублей)
+  const mergedResults = useMemo(() => {
+    const seen = new Set(results.map((f) => f.name.toLowerCase().trim()));
+    const extra = offItems.filter((f) => !seen.has(f.name.toLowerCase().trim()));
+    return [...results, ...extra];
+  }, [results, offItems]);
+
   const onQuery = (value: string) => {
     setQ(value);
     setOffItems([]);
+    setOffFailed(false);
     if (value.trim().length < 2) {
       setOffLoading(false);
       return;
     }
     setOffLoading(true);
     const seq = ++offSeq.current;
-    searchOFFDebounced(value, (items) => {
+    searchOFFDebounced(value, (items, failed) => {
       // игнорируем «устаревшие» ответы, если запрос уже сменился
       if (seq === offSeq.current) {
         setOffItems(items);
+        setOffFailed(failed);
         setOffLoading(false);
       }
     });
@@ -184,8 +195,8 @@ export default function Add({ onClose, date, preselectedType }: Props) {
         )}
 
         <div className="card">
-          <div className="section-title">Каталог</div>
-          {results.map((f) => (
+          <div className="section-title">Каталог {offItems.length > 0 && `· всего ${mergedResults.length}`}</div>
+          {mergedResults.map((f) => (
             <div key={f.id} className="meal-row clickable" onClick={() => pick(f)}>
               <div className="meal-emoji">{f.emoji}</div>
               <div className="meal-main">
@@ -195,27 +206,27 @@ export default function Add({ onClose, date, preselectedType }: Props) {
               <div className="meal-kcal">{f.kcal}<small> ккал/100г</small></div>
             </div>
           ))}
-          {results.length === 0 && <div className="empty">В базовом каталоге пусто.</div>}
+          {mergedResults.length === 0 && q.trim().length < 2 && <div className="empty">Начни вводить название блюда…</div>}
+          {mergedResults.length === 0 && offLoading && <div className="empty">Ищем по большой базе…</div>}
+          {mergedResults.length === 0 && !offLoading && q.trim().length >= 2 && (
+            <div className="empty">{offFailed ? '⚠️ Внешний поиск временно недоступен — можно ввести блюдо вручную ниже.' : 'Ничего не найдено — можно ввести блюдо вручную ниже.'}</div>
+          )}
         </div>
 
-        {/* расширенная база: магазинные товары (Open Food Facts, миллионы позиций) */}
-        {q.trim().length >= 2 && (
+        {/* статус расширенной базы: магазинные товары (Open Food Facts, миллионы позиций) */}
+        {q.trim().length >= 2 && mergedResults.length > 0 && (
           <div className="card">
             <div className="section-title">🛒 Магазинные товары · Open Food Facts</div>
-            {offLoading && <div className="empty">Ищем по большой базе…</div>}
-            {!offLoading && offItems.length === 0 && (
-              <div className="empty">Ничего не найдено — можно ввести блюдо вручную ниже.</div>
+            {offLoading && <div className="empty">Дополняем результаты из большой базы…</div>}
+            {!offLoading && offFailed && offItems.length === 0 && (
+              <div className="empty">⚠️ Большая база временно недоступна — показан только локальный каталог.</div>
             )}
-            {offItems.map((f) => (
-              <div key={f.id} className="meal-row clickable" onClick={() => pick(f)}>
-                <div className="meal-emoji">{f.emoji}</div>
-                <div className="meal-main">
-                  <div className="meal-name">{f.name}</div>
-                  <div className="meal-sub">{f.category}</div>
-                </div>
-                <div className="meal-kcal">{f.kcal}<small> ккал/100г</small></div>
-              </div>
-            ))}
+            {!offLoading && !offFailed && offItems.length === 0 && (
+              <div className="empty">В большой базе совпадений нет.</div>
+            )}
+            {!offLoading && offItems.length > 0 && (
+              <div className="empty">✅ Товары из большой базы уже в списке выше.</div>
+            )}
           </div>
         )}
 

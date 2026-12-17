@@ -3,6 +3,11 @@ import { useStore } from '../lib/store';
 import { dailyNorm } from '../lib/types';
 import type { PetState, UserProfile } from '../lib/types';
 import { PET_SPECIES } from '../lib/pet';
+import { isSpeciesUnlocked, levelFromXp, SPECIES } from '../lib/petlogic';
+
+const UNLOCK_HINT: Record<PetState['species'], string> = Object.fromEntries(
+  SPECIES.map((s) => [s.id, s.unlockHint || '']),
+) as Record<PetState['species'], string>;
 import { userName } from '../lib/telegram';
 import { useTheme } from '../lib/theme';
 
@@ -78,12 +83,24 @@ export default function Profile() {
       <div className="card">
         <div className="section-title">🐾 Питомец</div>
         <div className="chips">
-          {(Object.keys(PET_SPECIES) as PetState['species'][]).map((s) => (
-            <button key={s} className={pet.species === s ? 'chip active' : 'chip'} onClick={() => updPet({ species: s })}>
-              {PET_SPECIES[s].baby} {PET_SPECIES[s].label}
-            </button>
-          ))}
+          {(Object.keys(PET_SPECIES) as PetState['species'][]).map((s) => {
+            const unlocked = isSpeciesUnlocked(s, levelFromXp(pet.xp).level);
+            return (
+              <button
+                key={s}
+                className={pet.species === s ? 'chip active' : unlocked ? 'chip' : 'chip disabled'}
+                disabled={!unlocked}
+                title={unlocked ? '' : UNLOCK_HINT[s]}
+                onClick={() => { if (unlocked) updPet({ species: s }); }}
+              >
+                {unlocked ? PET_SPECIES[s].baby : '🔒'} {PET_SPECIES[s].label}
+              </button>
+            );
+          })}
         </div>
+        {!isSpeciesUnlocked('dog', levelFromXp(pet.xp).level) && (
+          <div className="meal-sub" style={{ marginTop: 6 }}>Собачка откроется на уровне 2, морская свинка — на уровне 3. Больше ведёшь дневник — быстрее откроешь! 📖</div>
+        )}
         <label className="field">Имя питомца
           <input value={pet.name} onChange={(e) => updPet({ name: e.target.value })} maxLength={20} />
         </label>
