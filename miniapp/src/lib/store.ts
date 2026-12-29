@@ -2,23 +2,28 @@ import { useEffect, useState } from 'react';
 import type { MealEntry, UserProfile, PetState } from './types';
 import { todayISO } from './types';
 import { computeEarnedXp, ACHIEVEMENTS } from './petlogic';
-import { apiLogin, apiPull, schedulePush, hasToken } from './api';
+import { apiLogin, apiPull, schedulePush, markInitialPullDone, hasToken } from './api';
+import { storageKey, cleanupLegacyKeys } from './storage';
 import type { SyncPayload } from './sync-types';
 
-// однократная синхронизация при старте приложения (Этап 7)
+// однократная синхронизация при старте приложения (Этап 7).
+// Флаг живёт вне компонента — повторные монтирования (React StrictMode)
+// не запускают вторую волну pull/hydrate/push.
 let bootSyncDone = false;
 
 /**
- * Локальное хранилище (MVP). На Этапе 7 будет заменено на API-клиент
- * с синхронизацией через backend (PostgreSQL), но интерфейс сохранится.
+ * Локальное хранилище (offline-first). Ключи разделены по id пользователя
+ * Telegram (storage.ts), поверх них — синхронизация с backend (api.ts).
  */
 
+cleanupLegacyKeys();
+
 const KEYS = {
-  meals: 'fp_meals',
-  profile: 'fp_profile',
-  pet: 'fp_pet',
-  petted: 'fp_petted',
-  savedAt: 'fp_saved_at', // метка последнего изменения — для синхронизации (Этап 7)
+  meals: storageKey('meals'),
+  profile: storageKey('profile'),
+  pet: storageKey('pet'),
+  petted: storageKey('petted'),
+  savedAt: storageKey('saved_at'), // метка последнего ИЗМЕНЕНИЯ данных — только реальные правки пользователя
 };
 
 /** Метка последнего локального изменения (обновляется при каждом save) */
@@ -28,6 +33,12 @@ export function localSavedAt(): string {
 
 /** Событие: питомца «покормили» (добавлена запись еды) — для анимаций Этапа 8 */
 export const FEED_EVENT = 'fp-feed';
+
+/** Пересчёт настроения — производное значение: НЕ должно двигать savedAt (P0-аудит) */
+function savePetDerived(p: PetState) {
+  localStorage.setItem(KEYS.pet, JSON.stringify(p));
+  window.dispatchEvent(new Event('fp-store-changed'));
+}
 
 /** Записать состояние из серверной копии в localStorage без «продвижения» savedAt */
 /** Валидация данных из внешнего источника (сервер): никогда не допускаем null/мусор в хранилище */
@@ -117,7 +128,7 @@ export function useStore() {
   const [profile, setProfileState] = useState<UserProfile>(() => migrateProfile(load(KEYS.profile, DEFAULT_PROFILE)));
   const [pet, setPetState] = useState<PetState>(() => load(KEYS.pet, DEFAULT_PET));
 
-  // ---- Синхронизация с backend (Этап 7): offline-first, один раз за загрузку ----
+  // ---- Синхронизация с backend (Этап 7 + фиксы P0-аудита) ----
   useEffect(() => {
     if (bootSyncDone) return;
     bootSyncDone = true;
@@ -126,25 +137,36 @@ export function useStore() {
       await apiLogin(); // no-op, если сервер недоступен
       const server = await apiPull();
       if (!alive) return;
+      // Ошибка сети/авторизации: локальные данные НЕ трогаем, вслепую не пушим.
+      // Push остаётся заблокированным до следующей успешной синхронизации.
+      if (server.kind === 'error') {
+        markInitialPullDone(false); // локальный режим всё равно работает
+        return;
+      }
       const local: SyncPayload = {
         meals: load(KEYS.meals, [] as MealEntry[]),
         profile: migrateProfile(load(KEYS.profile, DEFAULT_PROFILE)),
         pet: load(KEYS.pet, DEFAULT_PET),
         savedAt: localSavedAt(),
       };
-      if (!server) {
-        // Сервер авторизован, но состояние пустое (первый вход): отдаём локальные данные,
-        // иначе история навсегда останется только на устройстве.
-        if (hasToken() && (local.meals.length > 0 || localStorage.getItem(KEYS.profile) !== null)) {
-          schedulePush(() => local);
-        }
+      if (server.kind === 'empty') {
+        // Первый вход: на сервере ничего нет — отдаём локальную историю,
+        // иначе она навсегда останется только на устройстве.
+        const hasLocalData =
+          local.meals.length > 0 || localStorage.getItem(KEYS.profile) !== null;
+        markInitialPullDone(hasLocalData && hasToken());
         return;
       }
-      // «последнее сохранение побеждает»; локальная версия старше — подтягиваем серверную
-      if (Date.parse(server.savedAt) > Date.parse(local.savedAt)) {
-        hydrateFromServer(server);
+      // «последнее сохранение побеждает» по метке реального изменения
+      if (Date.parse(server.state.savedAt) > Date.parse(local.savedAt)) {
+        // hydrate: сохраняем серверный savedAt как локальную метку,
+        // обратный push НЕ отправляем (данные идентичны серверу)
+        hydrateFromServer(server.state);
+        localStorage.setItem(KEYS.savedAt, server.state.savedAt);
+        markInitialPullDone(false);
       } else {
-        schedulePush(() => local);
+        // локальная копия новее — пушим её (гейт снят)
+        markInitialPullDone(true);
       }
     })();
     return () => {
@@ -181,14 +203,15 @@ export function useStore() {
     const days = [...new Set(all.map((m) => m.date))];
     const diaryXp = days.reduce((s, d) => s + computeEarnedXp(all, d), 0);
     const pettingXp = p.petsCount ?? 0;
-    save(KEYS.pet, { ...p, xp: diaryXp + pettingXp });
+    // XP — производное от meals значение: пишем без bump savedAt
+    localStorage.setItem(KEYS.pet, JSON.stringify({ ...p, xp: diaryXp + pettingXp }));
   };
 
   /** Настройка дня: дата, тип приёма (или 'auto'), способ ввода КБЖУ */
   const addMeal = (entry: Omit<MealEntry, 'id'>, date?: string) => {
     const next = [...load<MealEntry[]>(KEYS.meals, []), { ...entry, id: crypto.randomUUID(), ...(date ? { date } : {}) }];
     saveMeals(next);
-    syncXp(next);
+    syncXp(next); // детерминированный пересчёт XP — без отдельного bump savedAt не нужен, но save() внутри уже отметил изменение
     window.dispatchEvent(new CustomEvent(FEED_EVENT, { detail: { kcal: entry.kcal } }));
   };
 
@@ -211,7 +234,10 @@ export function useStore() {
   };
 
   const setProfile = (p: UserProfile) => save(KEYS.profile, p);
+  /** Смена вида/имени питомца — реальное изменение пользователя (bump savedAt) */
   const setPet = (p: PetState) => save(KEYS.pet, p);
+  /** Фоновый пересчёт настроения — производное значение, savedAt НЕ двигаем */
+  const setPetMoodOnly = (p: PetState) => savePetDerived(p);
 
   /** Калории за день */
   const kcalByDate = (date: string) =>
@@ -260,5 +286,5 @@ export function useStore() {
     return fresh;
   };
 
-  return { meals, addMeal, removeMeal, profile, setProfile, pet, setPet, kcalByDate, streak, petThePet, checkAchievements };
+  return { meals, addMeal, removeMeal, profile, setProfile, pet, setPet, setPetMoodOnly, kcalByDate, streak, petThePet, checkAchievements };
 }

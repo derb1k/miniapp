@@ -1,11 +1,12 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { searchFoods, portionToPer100, per100ToPortion } from '../data/foods';
 import type { FoodValues } from '../data/foods';
+import { computeTotals } from '../lib/nutrition';
 import { calcMacros, MEAL_TYPES, todayISO } from '../lib/types';
 import type { FoodItem, MealType } from '../lib/types';
 import { useStore } from '../lib/store';
 import { haptic } from '../lib/telegram';
-import { searchOFFDebounced } from '../lib/api';
+import { searchOFFDebounced, cancelOFFSearch } from '../lib/api';
 
 function guessMealType(): MealType {
   const h = new Date().getHours();
@@ -66,12 +67,16 @@ export default function Add({ onClose, date, preselectedType }: Props) {
     return [...results, ...extra];
   }, [results, offItems]);
 
+  // отменяем незавершённый/отложенный OFF-поиск при размонтировании экрана
+  useEffect(() => cancelOFFSearch, []);
+
   const onQuery = (value: string) => {
     setQ(value);
     setOffItems([]);
     setOffFailed(false);
     if (value.trim().length < 2) {
       setOffLoading(false);
+      cancelOFFSearch(); // очистка строки — убиваем предыдущий запрос
       return;
     }
     setOffLoading(true);
@@ -101,9 +106,8 @@ export default function Add({ onClose, date, preselectedType }: Props) {
     ? { kcal: selected.kcal, protein: selected.protein, fat: selected.fat, carbs: selected.carbs }
     : mVal;
 
-  // итоговые значения записи: храним «на 100 г», показываем сумму за порцию
-  const effectivePer100 = mode === 'portion' ? portionToPer100(basePer100, grams) : basePer100;
-  const totals: FoodValues = per100ToPortion(effectivePer100, grams);
+  // единая точка пересчёта (src/lib/nutrition.ts) — без дублирования формул в компоненте
+  const totals: FoodValues = computeTotals(basePer100, grams, mode);
 
   const pick = (f: FoodItem) => {
     setSelected(f);

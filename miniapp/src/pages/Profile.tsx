@@ -28,20 +28,38 @@ export default function Profile() {
   const updPet = (patch: Partial<PetState>) => setPet({ ...pet, ...patch });
 
   // Числовое поле, которое можно полностью стереть (пустая строка), а не «залипать» на 0.
-  // Пока пользователь не ввёл число — пишем 0 в профиль (норма пересчитается после ввода).
+  // P1-аудит: невалидные/пустые значения НЕ пишем в профиль и не отправляем на сервер —
+  // применяем число только после blur (или сразу, если значение корректно).
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const RANGE: Record<'age' | 'weight' | 'height', [number, number]> = {
+    age: [10, 100], weight: [25, 350], height: [100, 250],
+  };
   const numField = (key: 'age' | 'weight' | 'height', val: number) => {
     const draft = drafts[key];
     return {
       value: draft !== undefined ? draft : String(val || ''),
       onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
         const raw = e.target.value;
-        if (raw === '' || !Number.isNaN(Number(raw))) {
-          setDrafts((d) => ({ ...d, [key]: raw }));
-          upd({ [key]: Number(raw) || 0 } as Partial<UserProfile>);
-        }
+        if (raw !== '' && Number.isNaN(Number(raw))) return; // мусор не пропускаем
+        setDrafts((d) => ({ ...d, [key]: raw }));
+        const n = Number(raw);
+        const [lo, hi] = RANGE[key];
+        // пока поле пустое или вне диапазона — в стор не пишем (старое значение сохраняется)
+        if (raw !== '' && n >= lo && n <= hi) upd({ [key]: n } as Partial<UserProfile>);
       },
-      onBlur: () => setDrafts((d) => { const n = { ...d }; delete n[key]; return n; }),
+      onBlur: () => {
+        setDrafts((d) => {
+          const n = { ...d };
+          const raw = d[key];
+          delete n[key];
+          if (raw !== undefined && raw !== '') {
+            const v = Number(raw);
+            const [lo, hi] = RANGE[key];
+            if (!Number.isNaN(v)) upd({ [key]: Math.min(hi, Math.max(lo, v)) } as Partial<UserProfile>);
+          }
+          return n;
+        });
+      },
     };
   };
 

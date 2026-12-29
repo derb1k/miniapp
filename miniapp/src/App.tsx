@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Home from './pages/Home';
 import Add from './pages/Add';
 import Diary from './pages/Diary';
@@ -7,6 +7,7 @@ import Stats from './pages/Stats';
 import Achievements from './pages/Achievements';
 import Profile from './pages/Profile';
 import { useTheme } from './lib/theme';
+import { getSyncStatus, onSyncStatus, retryPush } from './lib/api';
 import type { MealType } from './lib/types';
 
 type Tab = 'home' | 'add' | 'diary' | 'pets' | 'stats' | 'profile';
@@ -55,6 +56,7 @@ export default function App() {
 
   return (
     <div className="app">
+      <SyncBadge />
       <div className="content">
         {tab === 'home' && <Home onAdd={() => openAdd({ from: 'home' })} />}
         {tab === 'add' && <Add onClose={closeAdd} date={addTarget?.date} preselectedType={addTarget?.mealType} />}
@@ -71,6 +73,31 @@ export default function App() {
           </button>
         ))}
       </nav>
+    </div>
+  );
+}
+
+/** Видимый статус синхронизации (P1-аудит): показываем только проблемы + кнопка повтора */
+function SyncBadge() {
+  const [st, setSt] = useState(getSyncStatus());
+  useEffect(() => onSyncStatus(setSt), []);
+  if (st !== 'offline' && st !== 'error') return null;
+  return (
+    <div
+      style={{
+        position: 'sticky', top: 0, zIndex: 30, display: 'flex', alignItems: 'center',
+        gap: 8, padding: '6px 12px', fontSize: 12,
+        background: st === 'offline' ? 'rgba(255,159,10,.15)' : 'rgba(255,69,58,.12)',
+        color: st === 'offline' ? '#b26a00' : '#c0392b',
+      }}
+    >
+      <span>{st === 'offline' ? '📴 Нет связи — данные сохраняются на устройстве' : '⚠️ Не удалось синхронизировать'}</span>
+      <button
+        style={{ marginLeft: 'auto', border: 'none', background: 'transparent', textDecoration: 'underline', cursor: 'pointer', fontSize: 12 }}
+        onClick={() => retryPush()}
+      >
+        Повторить
+      </button>
     </div>
   );
 }

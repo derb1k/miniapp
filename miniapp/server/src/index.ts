@@ -130,6 +130,15 @@ async function authed(req: { headers: Record<string, string | string[] | undefin
   return userId;
 }
 
+/** Защита от перезаписи устаревшей версией (P0-аудит): серверное состояние свежее — 409 */
+function assertNotStale(serverSavedAt: string | null | undefined, incomingSavedAt: string): void {
+  const s = serverSavedAt ? Date.parse(serverSavedAt) : NaN;
+  const i = Date.parse(incomingSavedAt);
+  if (!Number.isNaN(s) && !Number.isNaN(i) && s > i) {
+    throw Object.assign(new Error('stale state: сервер содержит более свежую версию'), { statusCode: 409 });
+  }
+}
+
 app.get('/api/state', async (req, reply) => {
   try {
     const userId = await authed(req);
@@ -149,6 +158,12 @@ app.post<{ Body: unknown }>('/api/sync', async (req, reply) => {
   }
   try {
     const state = validateState(req.body);
+    // P0-аудит: не позволяем устаревшей локальной копии перезаписать свежее серверное состояние.
+    // Исключение — пустой профиль (валидатор возвращает savedAt=now, он всегда «свежий»).
+    const current = await storage.getState(userId);
+    if (current && state.profile !== null && state.profile !== undefined) {
+      assertNotStale((current as { savedAt?: string }).savedAt, state.savedAt);
+    }
     await storage.putState(userId, state);
     return { ok: true, savedAt: state.savedAt };
   } catch (e) {

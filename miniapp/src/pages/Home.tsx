@@ -8,7 +8,7 @@ import { levelFromXp, levelTitle, computeMood, moodLabel, moodPhrase } from '../
 import { haptic } from '../lib/telegram';
 
 export default function Home({ onAdd }: { onAdd: () => void }) {
-  const { meals, profile, pet, setPet, kcalByDate, streak, removeMeal, petThePet, checkAchievements } = useStore();
+  const { meals, profile, pet, setPetMoodOnly, kcalByDate, streak, removeMeal, petThePet, checkAchievements } = useStore();
   const [filter, setFilter] = useState<MealType | 'all'>('all');
   const [toast, setToast] = useState<string | null>(null);
   const [petted, setPetted] = useState(0);
@@ -21,7 +21,7 @@ export default function Home({ onAdd }: { onAdd: () => void }) {
 
   // синхронизируем настроение в стор (для графических индикаторов на других экранах)
   useEffect(() => {
-    if (pet.mood !== mood) setPet({ ...pet, mood });
+    if (pet.mood !== mood) setPetMoodOnly({ ...pet, mood });
     const fresh = checkAchievements();
     if (fresh.length) {
       haptic('success');

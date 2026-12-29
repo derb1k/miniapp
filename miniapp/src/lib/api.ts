@@ -1,18 +1,22 @@
 /**
- * Клиент API FoodiePet (Этап 7).
- * Синхронизация локального хранилища (store.ts) с backend:
- *  - auth по Telegram initData (или dev-режиме), токен в localStorage;
- *  - push полного состояния при изменениях (debounce) и pull при старте.
- * Если сервер недоступен — приложение продолжает работать локально (offline-first).
+ * Клиент API FoodiePet (Этап 7 + фиксы P0-аудита).
+ *  - auth по Telegram initData (или dev-режиме), токен привязан к uid;
+ *  - apiPull различает состояния: success / empty / error — при ошибке
+ *    локальная копия НИЧЕГО не перезаписывает и вслепую не пушится;
+ *  - push заблокирован до завершения начальной синхронизации (syncGate);
+ *  - после hydrate с сервера автоматический обратный push не отправляется;
+ *  - публичный статус синхронизации для UI + автоповтор при возврате связи.
  */
 import type { SyncPayload } from './sync-types';
+import { tokenKey, currentUid, resolveUserId, setStorageUser, storageKey } from './storage';
 
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined) || '';
 
-let token: string | null = localStorage.getItem('fp_token');
+setStorageUser(resolveUserId());
+let token: string | null = localStorage.getItem(tokenKey());
 
 export function isApiConfigured(): boolean {
-  return API_BASE !== '' || location.port === '8787' || true; // всегда пробуем: по умолчанию same-origin /api
+  return true; // всегда пробуем same-origin /api
 }
 
 async function req(path: string, init: RequestInit = {}): Promise<Response> {
@@ -20,6 +24,45 @@ async function req(path: string, init: RequestInit = {}): Promise<Response> {
   headers.set('content-type', 'application/json');
   if (token) headers.set('authorization', `Bearer ${token}`);
   return fetch(API_BASE + path, { ...init, headers });
+}
+
+/* ---------------- статус синхронизации (для UI) ---------------- */
+
+export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
+
+let status: SyncStatus = 'idle';
+const statusListeners = new Set<(s: SyncStatus) => void>();
+
+export function getSyncStatus(): SyncStatus {
+  return status;
+}
+
+export function onSyncStatus(cb: (s: SyncStatus) => void): () => void {
+  statusListeners.add(cb);
+  return () => {
+    statusListeners.delete(cb);
+  };
+}
+
+function setStatus(s: SyncStatus) {
+  if (status === s) return;
+  status = s;
+  for (const cb of statusListeners) cb(s);
+}
+
+/* ---------------- начальная синхронизация / гейт push ---------------- */
+
+export type PullOutcome =
+  | { kind: 'success'; state: SyncPayload }
+  | { kind: 'empty' }
+  | { kind: 'error' };
+
+let initialPullDone = false;
+let pendingPushGetter: (() => SyncPayload) | null = null;
+let pendingDirty = false;
+
+export function isInitialPullDone(): boolean {
+  return initialPullDone;
 }
 
 /** Инициализация: получаем initData из Telegram (или dev-заглушку) и логинимся */
@@ -30,49 +73,68 @@ export async function apiLogin(): Promise<boolean> {
     if (tg && tg.initData && tg.initData.length > 0) {
       initData = tg.initData;
     } else if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
-      // dev: сервер запущен с DEV_MODE=1 — принимаем «dev:<id>:<имя>»
-      const devId = localStorage.getItem('fp_dev_id') ?? String(Math.floor(100000 + Math.random() * 899999));
-      localStorage.setItem('fp_dev_id', devId);
+      // dev: сервер запущен с DEV_MODE=1 — принимаем «dev:<id>:<имя>»; id совпадает с storage uid
+      const devId = currentUid().replace(/^dev-/, '');
       initData = `dev:${devId}:${tg?.initDataUnsafe?.user?.first_name ?? 'DevUser'}`;
     } else {
+      setStatus('offline');
       return false; // вне Telegram и не localhost — авторизация невозможна
     }
     const r = await req('/api/auth', { method: 'POST', body: JSON.stringify({ initData }) });
-    if (!r.ok) return false;
+    if (!r.ok) {
+      setStatus('error');
+      return false;
+    }
     const data = (await r.json()) as { token: string; state: SyncPayload | null };
     token = data.token;
-    localStorage.setItem('fp_token', token);
+    localStorage.setItem(tokenKey(), token);
     lastKnown = data.state;
     return true;
   } catch {
+    setStatus('offline');
     return false; // сервер недоступен — offline-режим
   }
 }
 
 let lastKnown: SyncPayload | null = null;
 
-/** Забрать состояние с сервера (null, если сервер/авторизация недоступны) */
-export async function apiPull(): Promise<SyncPayload | null> {
+/** Забрать состояние с сервера; различает пустой сервер и ошибку сети/HTTP */
+export async function apiPull(): Promise<PullOutcome> {
+  if (!token) {
+    return lastKnown ? { kind: 'success', state: lastKnown } : { kind: 'error' };
+  }
   try {
-    if (!token) return null;
     const r = await req('/api/state');
-    if (!r.ok) return null;
+    if (!r.ok) return { kind: 'error' };
     const data = (await r.json()) as { state: SyncPayload | null };
     lastKnown = data.state;
-    return data.state;
+    return data.state ? { kind: 'success', state: data.state } : { kind: 'empty' };
   } catch {
-    return null;
+    return { kind: 'error' };
   }
 }
 
 /** Отправить полное состояние на сервер */
 export async function apiPush(state: SyncPayload): Promise<boolean> {
+  if (!token) {
+    setStatus('offline');
+    return false;
+  }
   try {
-    if (!token) return false;
+    setStatus('syncing');
     const r = await req('/api/sync', { method: 'POST', body: JSON.stringify(state) });
-    if (r.ok) lastKnown = state;
-    return r.ok;
+    if (r.ok) {
+      lastKnown = state;
+      pendingDirty = false;
+      setStatus('synced');
+      return true;
+    }
+    // 409 — сервер содержит более свежую версию: локальные изменения сохраняются
+    // в localStorage, повтор попробуем при следующем изменении или онлайн-событии
+    setStatus(r.status === 409 ? 'error' : 'error');
+    return false;
   } catch {
+    setStatus('offline');
     return false;
   }
 }
@@ -96,10 +158,6 @@ export interface OffSearchResult {
   failed: boolean;
 }
 
-/**
- * Поиск по глобальной базе магазинных товаров. При недоступности сервера/OFF
- * возвращает failed:true, чтобы UI мог показать «поиск временно недоступен».
- */
 export async function searchOpenFoodFacts(
   q: string,
   signal?: AbortSignal,
@@ -124,7 +182,7 @@ export function searchOFFDebounced(
 ): void {
   if (offTimer) clearTimeout(offTimer);
   if (offAbort) {
-    offAbort.abort(); // отменяем предыдущий незавершённый запрос
+    offAbort.abort(); // отменяем предыдущий незавершённый запрос (в т.ч. при очистке строки)
     offAbort = null;
   }
   if (q.trim().length < 2) {
@@ -140,6 +198,14 @@ export function searchOFFDebounced(
   }, 350);
 }
 
+/** Отменить активный/отложенный поиск OFF (например, при размонтировании экрана) */
+export function cancelOFFSearch() {
+  if (offTimer) clearTimeout(offTimer);
+  if (offAbort) offAbort.abort();
+  offTimer = null;
+  offAbort = null;
+}
+
 export function getServerState(): SyncPayload | null {
   return lastKnown;
 }
@@ -149,12 +215,58 @@ export function hasToken(): boolean {
   return token !== null;
 }
 
-/* -------- debounce-push: пушим не чаще, чем раз в 2 секунды после изменений -------- */
+/* -------- debounce-push с гейтом начальной синхронизации -------- */
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function schedulePush(getState: () => SyncPayload) {
+  pendingPushGetter = getState;
+  pendingDirty = true;
+  // До завершения начального pull ничего не отправляем — иначе можно
+  // перезаписать серверное состояние устаревшей локальной копией.
+  if (!initialPullDone) return;
   if (pushTimer) clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => {
-    void apiPush(getState());
-  }, 1500);
+  pushTimer = setTimeout(() => flushPendingPush(), 1500);
 }
+
+/**
+ * Разблокировать push после завершения начальной синхронизации.
+ * hasLocalChanges=true — только если локальные данные реально новее серверных
+ * (hydrate сам по себе изменениями не считается: обратный push не отправляем).
+ */
+export function markInitialPullDone(hasLocalChanges = false) {
+  initialPullDone = true;
+  if (hasLocalChanges && pendingPushGetter) {
+    if (pushTimer) clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => flushPendingPush(), 500);
+  }
+}
+
+function flushPendingPush() {
+  if (!initialPullDone || !pendingPushGetter || !pendingDirty) return;
+  void apiPush(pendingPushGetter());
+}
+
+/** Повторить последнюю неотправленную отправку (кнопка «повторить» в UI статуса) */
+export function retryPush() {
+  if (initialPullDone && pendingPushGetter && pendingDirty) void apiPush(pendingPushGetter());
+}
+
+// офлайн → онлайн: как только связь вернулась, пушим накопленные изменения
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    if (status === 'offline' || status === 'error') retryPush();
+  });
+}
+
+/** Только для тестов: сброс модульного состояния */
+export function __resetForTests() {
+  initialPullDone = false;
+  pendingPushGetter = null;
+  pendingDirty = false;
+  status = 'idle';
+  if (pushTimer) clearTimeout(pushTimer);
+  pushTimer = null;
+}
+
+// переэкспорт ключей per-user хранилища (используется store.ts)
+export { storageKey };
